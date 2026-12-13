@@ -5,6 +5,24 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Notes · quiet UI: phone check pending
+
+Done 2026-12-13 (desktop browser simulation only, headless Chromium; no emulator, no device):
+the list is plain (flat rows, hairlines, soft fill for the open note, folder line only inside a
+folder); the folder/tag chips sit behind "Filter" (a filter that is active shows "Clear filter");
+the formatting toolbar (bold ... attach, Record) sits behind the "Aa" button in the note header and
+Escape returns focus to it; Ctrl+B/I/K/E, Ctrl+Shift+L and Ctrl+Alt+1-3 work with it closed. Header fits
+at 320px (back is icon-only under 400px). Voice flow unchanged: Aa → Record → Stop → Attach → player.
+Playbook checklist.html walked: flat surfaces, accent only for the open Aa state, focus and the
+primary New note action; no glass, no pill-on-everything, no decorative outlines.
+
+- make check: 20 Go tests pass. make browser-test (SOL_BROWSER = headless Chromium wrapper
+  dropping the Firefox flags): PASS 36 (33 before + 3 in test/quiet.test.js: nothing but the list
+  until asked for, Aa/Escape, no overflow at 320px).
+- Manual phone checks still to do: Aa and Filter taps on the APK, soft keyboard with the toolbar
+  open (toolbar stays above the keyboard?), Back button closes the editor (not the toolbar),
+  record/attach after the toolbar was closed, 200% zoom.
+
 ## Notes · voice memos: Android check still pending
 
 The first flow is in (ui/voice.js, ui/app.js, serve.go audio types, test/voice.test.js,

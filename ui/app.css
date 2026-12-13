@@ -14,9 +14,17 @@
 #list .snip { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--label-2); font-size: inherit; }
 #list .folder { color: var(--label-2); font-size: var(--fs-footnote); line-height: var(--lh-footnote); }
 #list .folder sol-icon { --size: 12px; }
-#list > [data-item][aria-current="true"] :is(.when, .snip, .folder, .pin) { color: inherit; opacity: .8; }
+/* the open note is a soft fill, not an accent block; the accent stays for the primary action and focus */
+#list > [data-item][aria-current="true"] { background: var(--tint-subtle); color: var(--label); }
+#list > [data-item][aria-current="true"]::after { display: block; }
+#list > [data-item] { border-radius: 0; }
 #listfoot { display: none; }
 .chips { flex: none; padding-bottom: var(--space-1); }
+.chips > button { background: none; box-shadow: inset 0 0 0 var(--hairline) var(--separator); }
+.chips > button[aria-pressed="true"] { background: var(--tint-subtle); color: var(--label); box-shadow: none; }
+[hidden] { display: none !important; }
+#fmt { font-weight: 600; min-width: var(--control-h); }
+#fmt[aria-pressed="true"] { color: var(--tint-text); background: var(--tint-subtle); }
 .more-row { width: 100%; margin-top: var(--space-2); }
 
 #editorpane { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
@@ -50,14 +58,14 @@
    never size or weight, so the two stay aligned) */
 /* The wrapper fills the pane, so a tap anywhere below the text lands in the editor (app.js focuses
    the textarea), and the last line can scroll clear of the nav bar. */
-.hl-wrap { position: relative; box-sizing: border-box; min-height: 100%; padding: var(--space-4) var(--space-4) calc(var(--safe-bottom) + var(--space-7)); }
+.hl-wrap { position: relative; box-sizing: border-box; min-height: 100%; max-width: 46rem; margin-inline: auto; padding: var(--space-4) var(--space-4) calc(var(--safe-bottom) + var(--space-7)); }
 #hl, #ta { margin: 0; padding: 0; border: 0; font: inherit; font-size: var(--fs-body); line-height: 1.6; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4; width: 100%; }
 #hl { position: absolute; inset: var(--space-4); width: auto; pointer-events: none; color: var(--label); }
 #ta { position: relative; display: block; background: transparent; color: transparent; caret-color: var(--label); resize: none; overflow: hidden; min-height: 40vh; outline: none; border-radius: 0; box-shadow: none; }
 #ta::selection { background: var(--tint-subtle-hover); }
 .h-head, .h-link, .h-tag { color: var(--tint-text); } .h-mark, .h-quote, .h-dim { color: var(--label-3); } .h-code, .h-em { color: var(--label-2); }
 
-.md { padding: var(--space-4) var(--space-5); line-height: 1.6; overflow-wrap: anywhere; font-size: var(--fs-body); }
+.md { max-width: 46rem; margin-inline: auto; padding: var(--space-4) var(--space-5); line-height: 1.6; overflow-wrap: anywhere; font-size: var(--fs-body); }
 .md img { max-width: 100%; height: auto; border-radius: var(--radius-control); }
 .md pre { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-control); overflow-x: auto; }
 .md blockquote { margin-left: 0; padding-left: var(--space-3); box-shadow: -3px 0 0 var(--separator); color: var(--label-2); }
@@ -67,9 +75,9 @@
 .md li.task { list-style: none; margin-left: calc(var(--space-5) * -1); }
 .md a, .md a.tag { color: var(--tint-text); } .md a.missing { color: var(--red); }
 .md hr { border: 0; border-top: var(--hairline) solid var(--separator); }
-.backlinks { padding: var(--space-2) var(--space-5) var(--space-6); }
+.backlinks { max-width: 46rem; margin-inline: auto; padding: var(--space-2) var(--space-5) var(--space-6); }
 .backlinks h3 { margin: 0 0 var(--space-2); }
-.backlinks button { display: block; width: 100%; text-align: left; justify-content: flex-start; margin-bottom: var(--space-2); height: auto; padding: var(--space-2) var(--space-3); }
+.backlinks button { display: block; width: 100%; text-align: left; justify-content: flex-start; height: auto; padding: var(--space-2) 0; background: none; border-radius: 0; box-shadow: 0 var(--hairline) 0 var(--separator); }
 
 @media (max-width: 760px) {
   .notes { grid-template-columns: 1fr; }
@@ -86,14 +94,18 @@
   #listfoot sol-icon { --size: 24px; }
   #back { display: inline-flex; }
   .ed-head { padding-top: calc(var(--space-2) + var(--safe-top)); }
-  .ed-title { visibility: hidden; }
+  .ed-title { display: none; }
+  .ed-head { gap: var(--space-1); padding-left: var(--space-2); padding-right: var(--space-2); }
+  #seg { margin-left: auto; }
+  #seg > button { padding: 0 var(--space-2); min-width: 0; flex: none; }
+  #back span { max-width: 4.5rem; overflow: hidden; text-overflow: ellipsis; }
   .hl-wrap { padding: var(--space-4) var(--space-4) calc(var(--safe-bottom) + var(--space-7)); }
 }
 .backlinks button strong { display: block; }
 
 /* voice memos (ui/voice.js): the recorder panel under the toolbar and players in the preview */
 .rec-dot { display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: var(--red); vertical-align: middle; }
-.vm { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); box-shadow: 0 var(--hairline) 0 var(--separator); }
+.vm { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); box-shadow: 0 var(--hairline) 0 var(--separator); }
 .vm-msg, .vm-sub { margin: 0; }
 .vm-live { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
 .vm[data-phase="recording"] .rec-dot { animation: vm-pulse 1.2s ease-in-out infinite; }
@@ -102,3 +114,5 @@
 .vm-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .vm-player, .md audio.memo { display: block; width: 100%; max-width: 28rem; }
 .md audio.memo { margin: var(--space-1) 0; }
+@media (max-width: 400px) { #back span { display: none; } #back { padding: 0; } }
+@media (max-width: 340px) { #seg > button { font-size: var(--fs-subhead); padding: 0 6px; } .ed-head { gap: 2px; padding-left: var(--space-1); padding-right: var(--space-1); } }

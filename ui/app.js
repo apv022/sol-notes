@@ -4,6 +4,7 @@
 import { call, putBlob, html, raw, render, esc } from '/sol.js';
 import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
+import { mountTools } from '/tools.js';
 import { createRecorder, renderPanel, enhanceAudio, fileName } from '/voice.js';
 
 const $ = (id) => document.getElementById(id);
@@ -98,7 +99,17 @@ function visible() {
   return l;
 }
 
+const filterOn = () => state.folder !== null || !!state.tag || state.pinned;
+/** The folder and tag chips stay out of the way: shown on request, or while a filter is active. */
+function showFilters(open) {
+  state.filtersOpen = open;
+  const on = open || filterOn();
+  $('filters').hidden = !on;
+  $('filt').setAttribute('aria-expanded', String(on));
+  $('filt').textContent = filterOn() ? 'Clear filter' : 'Filter';
+}
 function drawFilters() {
+  showFilters(!!state.filtersOpen);
   const chip = (label, on, attrs) => html`<button type="button" aria-pressed="${on}" ${raw(attrs)}>${label}</button>`;
   render($('filters'), html`
     ${chip('All', state.folder === null && !state.tag && !state.pinned, 'data-f="all"')}
@@ -114,7 +125,7 @@ function noteRow(n, snippetHTML) {
   return html`<div data-item class="note" data-path="${n.path}" ${raw(cur(n.path))}>
     <div class="line"><span class="row-title">${n.title}</span>${n.pinned ? html`<span class="pin" title="Pinned">${sunIcon('pin')}</span>` : ''}</div>
     <div class="line sub"><span class="when">${fmtTime(n.mtime)}</span><span class="snip">${snippetHTML}</span></div>
-    <div class="line folder">${sunIcon('folder')}<span>${n.folder || 'Notes'}</span></div></div>`;
+    ${n.folder ? html`<div class="line folder">${sunIcon('folder')}<span>${n.folder}</span></div>` : ''}</div>`;
 }
 function drawList() {
   if (state.results) {
@@ -146,6 +157,12 @@ async function search() {
 let searchT;
 $q.addEventListener('input', () => { clearTimeout(searchT); searchT = setTimeout(search, 120); });
 
+$('filt').addEventListener('click', () => {
+  if (filterOn()) { state.folder = null; state.tag = null; state.pinned = false; state.filtersOpen = false; drawFilters(); drawList(); return; } // "Clear filter"
+  state.filtersOpen = $('filters').hidden;
+  drawFilters();
+  if (state.filtersOpen) $('filters').querySelector('button')?.focus();
+});
 $('filters').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-f]');
   if (!b) return;
@@ -402,6 +419,10 @@ function highlight(text) {
     return head + out + esc(rest.slice(last));
   }).join('\n');
 }
+
+// ---------- formatting toolbar: out of the reading area until asked for ----------
+
+const tools = mountTools({ button: $('fmt'), bar: $('toolbar') });
 
 // ---------- editing commands ----------
 
