@@ -5,7 +5,26 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-## Beta 8: phone editor launcher (local)
+## Beta 9: simplify the phone header and select notes like Files
+
+APV found the Notes editor's top ribbon crowded on the actual beta 8 phone, even though it
+fits in narrow browser fixtures. Keep Back, the Sol switcher, and the main editing action
+easy to reach. Put Pin and occasional actions in More; keep recording and preview reachable
+without a row of always-visible controls. Leave the desktop layout alone unless testing finds
+a specific problem.
+
+- [ ] Add Files-style selection to the **note list**, not to text in the editor. Long-press a
+  note to enter selection on mobile, then tap to toggle. Preserve normal tap-to-open and
+  vertical scroll. Show a compact count, Done, and relevant bulk actions only while selected.
+- [ ] On desktop support Ctrl/Cmd-click toggles, Shift-click range, keyboard focus, Escape to
+  clear, and Enter to open the focused note in normal browsing. Keep normal editor shortcuts.
+  Start with Move and Delete using the existing note actions; confirm destructive counts,
+  report partial failures, and revalidate selection after filters or sync change the list.
+- [ ] Verify on the real Android APK plus desktop keyboard. At 320 and 360 px, check one easy
+  route to the Sol switcher, editing and preview still usable, no overflow, long-press without
+  stealing a scroll, and Back first exits selection without losing an edit.
+
+## Beta 8: phone editor launcher
 
 The editor header uses the shared Sol switcher when the sidebar is hidden; on narrow screens
 the Edit/Preview control moves to a second row instead of shrinking touch controls. New
