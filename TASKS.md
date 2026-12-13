@@ -5,15 +5,29 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-## Notes · voice memos: checks still pending
+## Notes · voice memos: Android check still pending
 
 The first flow is in (ui/voice.js, ui/app.js, serve.go audio types, test/voice.test.js,
 TestAttachAudio): Record → Stop → review (listen, Discard, Save file) → Attach → play in the
-preview, with audio import as the fallback. What is not yet verified:
+preview, with audio import as the fallback.
 
-- **make browser-test: not run.** The cloud machine it was built on has no Firefox (browsertest:
-  `no browser found`). The same suites ran under jsdom with a scratch runner instead: PASS 32
-  (md 9, voice 22, plus the top-level check). Run `make browser-test` on a machine with Firefox.
+Checked on 2026-12-13 (cloud machine; Firefox can't be downloaded there, so browsertest ran with
+`SOL_BROWSER` pointed at a small wrapper that drops the Firefox-only flags):
+
+- make check: gofmt, vet (linux, darwin), go test -race: 20 Go tests pass, 0 fail.
+- make browser-test: PASS 33 (md 9, voice 23, plus the top-level check) in headless Chromium
+  158, in QtWebEngine (Blink) and in WebKitGTK. A deliberately failing assertion made each run
+  fail, so the suites really ran in the engine.
+- The real app (notes-dev) in headless Chromium with its fake microphone: the mic is untouched
+  until Record; record 1.6 s → Stop → review player → Attach inserts the link on its own line
+  after the caret's line with the text intact; the file is served as audio/webm inline; the
+  preview player plays it with the right length, also after switching notes and back; no mic
+  track is left live; switching notes mid-recording releases the mic and attaches nothing; a
+  getUserMedia that can't ask for permission shows the can't-use-microphone message with import.
+- Fixed by that run: Chromium's recordings carry no duration, so players showed no length or
+  seek bar (fixDuration finds it once); NotSupportedError now gets a plain message.
+- Still to do: run `make browser-test` once in real Firefox, and record/attach/play by hand in
+  desktop Firefox.
 - **Android hardware recording: pending.** Sol v0.2.0-beta.6's Android app declares no
   RECORD_AUDIO and its WebChromeClient has no onPermissionRequest, so in the phone app Record
   shows the blocked-microphone message and audio import (file chooser) is the way in. Codex owns
@@ -21,7 +35,6 @@ preview, with audio import as the fallback. What is not yet verified:
   RESOURCE_AUDIO_CAPTURE only to the Notes origin. Then on a phone: record 10 s, switch notes
   mid-recording (mic indicator goes off, clip waits for its note), attach, reopen after sync on
   another device and play; deny the permission once and check the message and import.
-- Desktop browsers: record/stop/attach/play by hand in Firefox and Chromium (notes-dev).
 
 Known limits: a note moved to another folder while its memo uploads keeps the file in the old
 folder's attachments (the link would then point there); a recorder that reports a format Notes

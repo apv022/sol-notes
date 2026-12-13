@@ -2,7 +2,7 @@
 // Every clip is synthetic bytes. Open test/index.html in a browser (make browser-test).
 import { test, assert } from '../../../ui/kit/testing.js';
 import { render as mdRender } from '../ui/md.js';
-import { createRecorder, renderPanel, enhanceAudio, extFor, fileName, isAudio, pickType, memoName, clock, MSG, AUDIO_EXT } from '../ui/voice.js';
+import { createRecorder, renderPanel, enhanceAudio, extFor, fileName, isAudio, pickType, memoName, clock, MSG, AUDIO_EXT, fixDuration } from '../ui/voice.js';
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 function deferred() { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; }
@@ -102,7 +102,7 @@ test('record → stop → review → attach → link typed into its own note', a
 });
 
 test('denied, missing and busy microphones explain and offer import', async () => {
-  for (const [name, msg] of [['NotAllowedError', MSG.denied], ['NotFoundError', MSG.nomic], ['NotReadableError', MSG.busy]]) {
+  for (const [name, msg] of [['NotAllowedError', MSG.denied], ['NotFoundError', MSG.nomic], ['NotReadableError', MSG.busy], ['NotSupportedError', MSG.nomedia]]) {
     const { rec } = setup({ getUserMedia: () => Promise.reject(Object.assign(new Error('no'), { name })) });
     assert.equal(await rec.record({ path: 'a.md' }), false);
     const v = rec.view();
@@ -429,4 +429,21 @@ test('playback: local audio links get a native player after reopening or sync', 
   cache = enhanceAudio(root, cache);
   assert.equal(cache.size, 0);
   assert.equal(root.querySelectorAll('audio').length, 0);
+});
+
+test('playback: a recording with no stored duration gets its length found once', () => {
+  const on = {};
+  const au = { duration: NaN, currentTime: 0, addEventListener(t, f) { (on[t] ||= []).push(f); }, removeEventListener(t, f) { on[t] = (on[t] || []).filter((g) => g !== f); } };
+  const fire = (t) => [...(on[t] || [])].forEach((f) => f());
+  fixDuration(au);
+  au.duration = Infinity; fire('loadedmetadata');
+  assert.equal(au.currentTime, 1e7, 'seeks past the end to find the length');
+  fire('durationchange');
+  assert.equal(au.currentTime, 1e7, 'waits while the length is still unknown');
+  au.duration = 3.2; fire('durationchange');
+  assert.equal(au.currentTime, 0, 'back to the start once the length is known');
+  assert.equal((on.durationchange || []).length, 0, 'stops listening');
+  const ok = { duration: 2, currentTime: 0, addEventListener(t, f) { if (t === 'loadedmetadata') f(); }, removeEventListener() {} };
+  fixDuration(ok);
+  assert.equal(ok.currentTime, 0, 'files with a length are left alone');
 });

@@ -77,6 +77,7 @@ function micError(e) {
     case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return MSG.denied;
     case 'NotFoundError': case 'OverconstrainedError': case 'DevicesNotFoundError': return MSG.nomic;
     case 'NotReadableError': case 'AbortError': case 'TrackStartError': return MSG.busy;
+    case 'NotSupportedError': return MSG.nomedia; // e.g. Chromium with no way to show the permission prompt
     default: return 'Could not start recording: ' + (e?.message || e?.name || String(e));
   }
 }
@@ -320,7 +321,7 @@ export function renderPanel(el, v, ctx) {
     case 'stored': {
       if (v.url) {
         const au = node('audio', 'vm-player');
-        au.controls = true; au.preload = 'metadata'; au.src = v.url;
+        au.controls = true; au.preload = 'metadata'; fixDuration(au); au.src = v.url;
         au.setAttribute('aria-label', 'Listen to the memo before attaching it');
         kids.push(au);
       }
@@ -366,6 +367,23 @@ export function renderPanel(el, v, ctx) {
  * are kept in cache by URL and moved into the new preview on re-render, so a memo that is playing
  * keeps playing while the note is edited. Returns the cache.
  */
+// Chromium's MediaRecorder writes WebM with no duration, so a player shows no length or seek bar
+// until it has played through. Seeking far past the end once makes the browser find the real
+// duration; then go back to the start.
+export function fixDuration(au) {
+  au.addEventListener('loadedmetadata', () => {
+    if (au.duration !== Infinity) return;
+    const back = () => {
+      if (!Number.isFinite(au.duration)) return;
+      au.removeEventListener('durationchange', back);
+      au.currentTime = 0;
+    };
+    au.addEventListener('durationchange', back);
+    au.currentTime = 1e7;
+  }, { once: true });
+  return au;
+}
+
 export function enhanceAudio(root, cache = new Map()) {
   const doc = root.ownerDocument, used = new Set();
   for (const a of root.querySelectorAll('a[href^="/file?path="]')) {
@@ -376,7 +394,7 @@ export function enhanceAudio(root, cache = new Map()) {
     let au = used.has(href) ? null : cache.get(href);
     if (!au) {
       au = doc.createElement('audio');
-      au.className = 'memo'; au.controls = true; au.preload = 'metadata'; au.src = href;
+      au.className = 'memo'; au.controls = true; au.preload = 'metadata'; fixDuration(au); au.src = href;
       au.setAttribute('aria-label', 'Play ' + p.slice(p.lastIndexOf('/') + 1));
       if (!used.has(href)) cache.set(href, au);
     }
