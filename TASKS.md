@@ -23,6 +23,11 @@ primary New note action; no glass, no pill-on-everything, no decorative outlines
   open (toolbar stays above the keyboard?), Back button closes the editor (not the toolbar),
   record/attach after the toolbar was closed, 200% zoom.
 
+## Beta 8: native Notes voice memos on desktop and Android
+
+- [ ] In the bundled Sol Notes on both desktop and Android, open a note and record with its own microphone control: Record → Stop → review → Attach → play. No external recorder or manual import on the happy path. Verify desktop in the actual Sol shell, not just a standalone browser demo.
+- [ ] Test microphone deny/allow, discard, and switching notes mid-recording. Capture starts only on Record, stops on exit and never attaches to the wrong note. Record on the laptop and play on the paired phone, then record on the phone and play on the laptop after sync. Use synthetic audio and record exact builds and devices tested.
+
 ## Notes · voice memos: Android check still pending
 
 The first flow is in (ui/voice.js, ui/app.js, serve.go audio types, test/voice.test.js,
