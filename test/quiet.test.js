@@ -8,8 +8,10 @@ async function frame(width = 320) {
     .replace('/kit/kit.css', new URL('../../../ui/kit/kit.css', location.href).href)
     .replace('/app.css', new URL('../ui/app.css', location.href).href)
     .replace(/<script[^]*?<\/script>/, '');
+  const kit = new URL('../../../ui/kit/kit.js', location.href).href;
+  src += `<script type="module">import { setNav } from '${kit}'; setNav({home: 'https://home.example.invalid/', apps: []});</script>`;
   const f = document.createElement('iframe');
-  f.style.cssText = `width:${width}px;height:700px;border:0;position:absolute;left:0;top:0;visibility:hidden`;
+  Object.assign(f.style, { width: width + 'px', height: '700px', border: '0', position: 'absolute', left: '0', top: '0', opacity: '0', pointerEvents: 'none' });
   document.body.append(f);
   await new Promise((r) => { f.onload = r; f.srcdoc = src; });
   const d = f.contentDocument;
@@ -53,3 +55,17 @@ test('quiet notes: no horizontal overflow at 320px, toolbar open or not', async 
   assert.ok(w() <= 320, 'list: ' + w());
   done();
 });
+
+for (const width of [320, 360]) {
+  test(`Notes at ${width}px: one Sol switcher in the active view`, async () => {
+    const { d, done } = await frame(width);
+    const visible = () => [...d.querySelectorAll('sol-nav button')].filter(b => b.getClientRects().length);
+    assert.equal(visible().length, 1, 'editor has one switcher');
+    assert.ok(d.querySelector('.ed-head').contains(visible()[0]), 'switcher is in the editor header');
+    assert.ok(d.querySelector('.ed-head').scrollWidth <= d.querySelector('.ed-head').clientWidth, 'editor header fits');
+    d.querySelector('#app').dataset.view = 'list';
+    assert.equal(visible().length, 1, 'list has one switcher');
+    assert.ok(d.querySelector('.side-head').contains(visible()[0]), 'switcher is in the list header');
+    done();
+  });
+}

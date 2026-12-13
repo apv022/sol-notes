@@ -5,6 +5,14 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Beta 8: phone editor launcher (local)
+
+The editor header uses the shared Sol switcher when the sidebar is hidden; on narrow screens
+the Edit/Preview control moves to a second row instead of shrinking touch controls. New
+320 and 360 px assertions passed in Chromium (38/38) and Firefox. Firefox still reports the
+same CSP warning as the clean baseline; this change does not relax the policy. Native
+Android Back and launch remain unverified. Not pushed or pinned.
+
 ## Notes · quiet UI: phone check pending
 
 Done 2026-12-13 (desktop browser simulation only, headless Chromium; no emulator, no device):
