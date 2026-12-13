@@ -16,6 +16,10 @@ devices and merges or conflicts concurrent edits; Notes never syncs anything its
 - The UI hears about changes from `GET /changes`, a server-sent event stream of the index
   revision (pushed on every change, never polled).
 - Images and files go to `attachments/` next to the note (`notes.attach`, up to 3 MiB; the UI shrinks big photos).
+- Voice memos (`ui/voice.js`): Record asks for the microphone only on that tap; Stop, listen, then
+  Attach (or Discard). The clip goes up as a blob and through `notes.attach` under its real type
+  (`.webm`, `.ogg` or `.m4a`) as a plain relative link, and the preview plays local audio links
+  with native controls. Where recording isn't possible, an audio file can be imported instead.
 - Pins are per device (in app data), so they do not touch the files.
 - The Markdown renderer (`ui/md.js`) escapes all raw HTML; entities like `&copy;` are shown as typed.
 

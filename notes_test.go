@@ -703,3 +703,85 @@ func TestChangesStream(t *testing.T) {
 		}
 	}
 }
+
+// TestAttachAudio covers voice memos (ui/voice.js): a recorded clip bigger than the inline cap goes
+// up as a blob, keeps its audio extension and gets a plain relative link (never image syntax), a
+// repeated save of the same clip makes no copy, a memo whose note was renamed or deleted is refused
+// rather than filed elsewhere, and the clip plays back (audio type, inline, ranges) after it
+// syncs in. All clips are synthetic bytes.
+func TestAttachAudio(t *testing.T) {
+	dev := memsol.New().AddPerson("Alice").Devices[0]
+	api := dev.Client("notes")
+	e := newEnvAPI(t, seed, api)
+	clip := append([]byte("\x1a\x45\xdf\xa3 synthetic webm "), bytes.Repeat([]byte{0x42}, maxAttach+4096)...)
+	info, err := api.PutBlob(t.Context(), bytes.NewReader(clip), "Voice memo 2026-12-13 05-30-12.webm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"note": "Projects/Plan.md", "name": "Voice memo 2026-12-13 05-30-12.webm", "blob": info.Hash}
+	r := e.ok("notes.attach", args)
+	wantMD := "[Voice memo 2026-12-13 05-30-12.webm](attachments/Voice%20memo%202026-12-13%2005-30-12.webm)"
+	if r["path"] != "Projects/attachments/Voice memo 2026-12-13 05-30-12.webm" || r["markdown"] != wantMD {
+		t.Fatalf("attach: %v", r)
+	}
+	if got, _ := os.ReadFile(filepath.Join(e.root, NotesDir, "Projects/attachments/Voice memo 2026-12-13 05-30-12.webm")); !bytes.Equal(got, clip) {
+		t.Fatal("clip bytes differ from the blob")
+	}
+	if r2 := e.ok("notes.attach", args); r2["path"] != r["path"] { // a duplicate save
+		t.Errorf("duplicate save made a copy: %v", r2)
+	}
+	other, _ := api.PutBlob(t.Context(), strings.NewReader("\x1a\x45\xdf\xa3 another synthetic clip"), "")
+	if r3 := e.ok("notes.attach", map[string]any{"note": "Projects/Plan.md", "name": args["name"], "blob": other.Hash}); r3["path"] != "Projects/attachments/Voice memo 2026-12-13 05-30-12-2.webm" {
+		t.Errorf("same name, other clip: %v", r3)
+	}
+	for name, md := range map[string]string{"a.m4a": "[a.m4a](attachments/a.m4a)", "b.ogg": "[b.ogg](attachments/b.ogg)", "c.mp3": "[c.mp3](attachments/c.mp3)"} {
+		data := base64.StdEncoding.EncodeToString([]byte("synthetic " + name))
+		if r := e.ok("notes.attach", map[string]any{"note": "Projects/Plan.md", "name": name, "data": data}); r["markdown"] != md {
+			t.Errorf("%s: %v", name, r)
+		}
+	}
+
+	// The note was renamed (or deleted) while recording: the old path is refused, nothing is filed.
+	e.ok("notes.move", map[string]any{"from": "Projects/Plan.md", "to": "Projects/Roadmap.md"})
+	c, out := e.do("notes.attach", map[string]any{"note": "Projects/Plan.md", "name": "late.webm", "blob": other.Hash}, false)
+	ae, _ := out["error"].(map[string]any)
+	if c != 404 || ae["code"] != "not_found" || !strings.Contains(fmt.Sprint(ae["message"]), "note") || e.exists("Projects/attachments/late.webm") {
+		t.Errorf("attach to a renamed note: %d %v", c, out)
+	}
+
+	get := func(p, rng string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/file?path="+p, nil)
+		req.Header.Set("Sol-Self", "1")
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		e.app.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	rec := get("Projects/attachments/Voice%20memo%202026-12-13%2005-30-12.webm", "bytes=0-15")
+	if rec.Code != 206 || rec.Header().Get("Content-Type") != "audio/webm" || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "inline") || rec.Body.Len() != 16 {
+		t.Errorf("serve webm: %d %v", rec.Code, rec.Header())
+	}
+	for p, ct := range map[string]string{"a.m4a": "audio/mp4", "b.ogg": "audio/ogg", "c.mp3": "audio/mpeg"} {
+		if rec := get("Projects/attachments/"+p, ""); rec.Code != 200 || rec.Header().Get("Content-Type") != ct || rec.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("serve %s: %d %v", p, rec.Code, rec.Header())
+		}
+	}
+
+	// Reopened on another device after sync: the note and its memo arrive as plain files.
+	synced := newEnv(t, map[string]string{
+		"Trip.md": "# Trip\n\n" + wantMD + "\n",
+		"attachments/Voice memo 2026-12-13 05-30-12.webm": string(clip[:64]),
+	})
+	if txt := synced.ok("notes.read", map[string]any{"path": "Trip.md"})["text"]; !strings.Contains(fmt.Sprint(txt), wantMD) {
+		t.Errorf("synced note: %v", txt)
+	}
+	srec := httptest.NewRecorder()
+	sreq := httptest.NewRequest("GET", "/file?path=attachments/Voice%20memo%202026-12-13%2005-30-12.webm", nil)
+	sreq.Header.Set("Sol-Self", "1")
+	synced.app.Handler().ServeHTTP(srec, sreq)
+	if srec.Code != 200 || srec.Header().Get("Content-Type") != "audio/webm" || srec.Body.Len() != 64 {
+		t.Errorf("serve synced memo: %d %v", srec.Code, srec.Header())
+	}
+}

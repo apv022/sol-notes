@@ -4,6 +4,7 @@
 import { call, putBlob, html, raw, render, esc } from '/sol.js';
 import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
+import { createRecorder, renderPanel, enhanceAudio, fileName } from '/voice.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $list = $('list'), $q = $('q'), $ta = $('ta'), $hl = $('hl'), $prev = $('prev');
@@ -170,6 +171,7 @@ function route() {
 
 async function open(path) {
   if (state.cur && state.cur.path === path) { setView('edit'); return; }
+  voice.leave(); // switching notes stops a recording (kept for review in its own note)
   const prev = state.cur;
   await flush();
   if (prev) await nameUntitled(prev);
@@ -183,11 +185,14 @@ async function open(path) {
   setView('edit');
   drawList();
   loadBacklinks();
+  drawVoice();
   if (/^# \n*$/.test(r.text)) { $ta.focus(); $ta.setSelectionRange(2, 2); }
 }
 
 function close() {
+  voice.leave();
   state.cur = null;
+  drawVoice();
   $('ed').hidden = true; $('empty').hidden = false;
   setView('list');
   drawList();
@@ -239,6 +244,7 @@ async function nameUntitled(c) {
     const r = await call('notes.tidy_names', { paths: [c.path] });
     const to = r.renamed?.[0]?.to;
     if (!to) return;
+    renamed(c.path, to);
     if (state.cur === c) { c.path = to; history.replaceState(null, '', '#/n/' + enc(to)); }
     await refresh(true);
   } catch (e) { fail(e); }
@@ -246,11 +252,11 @@ async function nameUntitled(c) {
 
 function autogrow() { $ta.style.height = 'auto'; $ta.style.height = $ta.scrollHeight + 'px'; }
 
-let hlRaf = 0, pvT = 0;
+let hlRaf = 0, pvT = 0, players = new Map();
 function drawHighlight() { cancelAnimationFrame(hlRaf); hlRaf = requestAnimationFrame(() => render($hl, raw(highlight($ta.value) + '\n '))); }
 function drawPreview() {
   clearTimeout(pvT);
-  pvT = setTimeout(() => { if (state.cur) render($prev, raw(mdRender($ta.value, mdOpts()))); }, 100);
+  pvT = setTimeout(() => { if (state.cur) { render($prev, raw(mdRender($ta.value, mdOpts()))); players = enhanceAudio($prev, players); } }, 100);
 }
 
 $ta.addEventListener('input', () => {
@@ -280,8 +286,9 @@ async function flush() {
   const c = state.cur;
   if (c && c.dirty && !$('banner').dataset.kind) { clearTimeout(saveT); while (c.saving) await new Promise((r) => setTimeout(r, 30)); await save(); }
 }
-window.addEventListener('pagehide', () => { if (state.cur?.dirty && !$('banner').dataset.kind) save(); });
-document.addEventListener('visibilitychange', async () => { if (document.hidden) { const c = state.cur; await flush(); await nameUntitled(c); } });
+window.addEventListener('pagehide', () => { voice.leave(); if (state.cur?.dirty && !$('banner').dataset.kind) save(); });
+// Never record in the background: hiding the page stops a recording (kept for review).
+document.addEventListener('visibilitychange', async () => { if (document.hidden) { voice.leave(); const c = state.cur; await flush(); await nameUntitled(c); } });
 
 // ---------- external edits ----------
 
@@ -446,6 +453,12 @@ const commands = {
     mapLines((ls) => ls.map((l) => (/^\s*[-*+] \[[ xX]\] /.test(l) ? l.replace(/\[[ xX]\] /, '') : /^\s*[-*+] /.test(l) ? l.replace(/^(\s*[-*+] )/, '$1[ ] ') : '- [ ] ' + l)));
   },
   attach: () => $('file').click(),
+  record() {
+    const c = state.cur;
+    if (!c) return;
+    // The only place the microphone is asked for: this click. A clip still waiting is reviewed first.
+    voice.record({ path: c.path }).then((ok) => { if (!ok && voice.clip) $('vm').querySelector('button')?.focus(); });
+  },
 };
 $('toolbar').addEventListener('click', (e) => { const b = e.target.closest('[data-cmd]'); if (b) commands[b.dataset.cmd]?.(); });
 $('toolbar').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // keep the caret
@@ -533,19 +546,82 @@ $ta.addEventListener('blur', () => setTimeout(acHide, 150));
 
 // ---------- attachments ----------
 
-/** The file goes to the daemon as a blob (no size cap, nothing base64'd); the app copies it in. */
+/** The file goes to the daemon as a blob (no size cap, nothing base64'd); the app copies it in. The
+ * link goes into the note the file was attached to, and only while it is still the open note. */
 async function attach(files) {
   const c = state.cur;
   if (!c) return;
   for (const f of files) {
+    const note = c.path;
     try {
       const b = await putBlob(f);
-      const r = await call('notes.attach', { note: c.path, name: f.name || 'image.png', blob: b.hash });
-      const a = $ta.selectionStart;
-      replaceRange(a, $ta.selectionEnd, r.markdown + '\n');
+      const r = await call('notes.attach', { note, name: fileName(f), blob: b.hash });
+      if (!insertLink(r.markdown, { path: note })) toast(`Attached to “${stemOf(note)}”; open it to add the link: ${r.markdown}`, { ms: 8000 });
     } catch (e) { fail(e); }
   }
 }
+/** Puts a link on a line of its own after the caret's line in the open note, if that note is
+ * target's; nothing typed is replaced or split. */
+function insertLink(markdown, target) {
+  const c = state.cur;
+  if (!c || c.path !== target.path || $('ed').hidden) return false;
+  const v = $ta.value, a = $ta.selectionEnd;
+  let at = a > 0 && v[a - 1] !== '\n' ? v.indexOf('\n', a) : a;
+  if (at < 0) at = v.length;
+  replaceRange(at, at, (at > 0 && v[at - 1] !== '\n' ? '\n' : '') + markdown + (v[at] === '\n' ? '' : '\n'));
+  return true;
+}
+
+// ---------- voice memos (ui/voice.js) ----------
+
+const media = navigator.mediaDevices;
+const voice = createRecorder({
+  secure: window.isSecureContext,
+  getUserMedia: media?.getUserMedia ? (c) => media.getUserMedia(c) : undefined,
+  MediaRecorder: window.MediaRecorder,
+  putBlob, call,
+  insert: insertLink,
+  onChange: () => drawVoice(),
+});
+const titleOf = (p) => state.all.find((n) => n.path === p)?.title || stemOf(p);
+function drawVoice() {
+  const v = voice.view();
+  renderPanel($('vm'), v, { current: !!(state.cur && v.target && state.cur.path === v.target.path), title: v.target ? titleOf(v.target.path) : '', canHere: !!state.cur });
+}
+/** A note renamed or moved here: a memo recorded in it follows it. */
+function renamed(from, to) {
+  const t = voice.view().target;
+  if (!t) return;
+  if (t.path === from) t.path = to;
+  else if (t.path.startsWith(from + '/')) t.path = to + t.path.slice(from.length);
+  drawVoice();
+}
+$('vm').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // keep the caret
+$('vm').addEventListener('click', async (e) => {
+  const act = e.target.closest('[data-v]')?.dataset.v;
+  if (!act || act === 'savefile') return; // Save file is a download link
+  const t = voice.view().target;
+  switch (act) {
+    case 'stop': voice.stop(); break;
+    case 'discard': voice.discard(); break;
+    case 'dismiss': voice.dismiss(); break;
+    case 'cancel': voice.cancelSave(); break;
+    case 'attach': if (await voice.save() === 'stored') toast('Attached; open its note to insert the link'); break;
+    case 'insert': voice.insertStored(); break;
+    case 'open': if (t) location.hash = '#/n/' + enc(t.path); break;
+    case 'here': if (state.cur) { voice.retarget({ path: state.cur.path }); await voice.save(); } break;
+    case 'import': $('audiofile').click(); break;
+  }
+});
+$('audiofile').addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (!f || !state.cur) return;
+  voice.dismiss();
+  if (!voice.take(f, { path: state.cur.path })) attach([f]);
+});
+window.addEventListener('beforeunload', () => voice.leave());
+
 $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
 $ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); attach(fs); } });
 $('edpane').addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
@@ -629,6 +705,7 @@ $('more').addEventListener('click', () => {
 });
 async function moveTo(c, to) {
   const r = await call('notes.move', { from: c.path, to });
+  renamed(c.path, r.path);
   if (r.rewritten?.length) toast(`Updated links in ${r.rewritten.length} note${r.rewritten.length > 1 ? 's' : ''}`);
   c.path = r.path;
   await refresh(true);

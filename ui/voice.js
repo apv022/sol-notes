@@ -1,0 +1,388 @@
+// Voice memos: Record → Stop → review (listen, Discard) → Attach → play in the preview.
+//
+// The microphone is asked for only by record(), which the app calls from the Record button's
+// click, never on load or in the background. Every way out (Stop, Discard, switching or closing
+// the note, the page going hidden, a failure, teardown) stops every track and revokes every object
+// URL. A clip belongs to the note it was recorded in (a target {path} the app keeps current when it
+// renames that note); it is attached there and its link is only typed into that note, so a rename,
+// delete or note switch mid-recording or mid-save never puts it in the wrong note. A failed save
+// keeps the clip for another try or a download.
+//
+// The file goes through the existing blob upload and notes.attach, under its real MIME type and
+// extension; the Markdown is the plain relative link notes.attach returns (no image syntax, no
+// HTML). enhanceAudio() then gives local audio links in the preview a native player (controls, no
+// autoplay, same-origin /file URLs only).
+//
+// No imports and no DOM work at import time, so test/voice.test.js drives it with fakes.
+
+/** File names that the preview plays and the attach flow treats as audio. */
+export const AUDIO_EXT = /\.(webm|weba|ogg|oga|opus|m4a|aac|mp3|wav|flac)$/i;
+
+// Container types Notes can store under a real extension, in the order the recorder is asked.
+const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg', 'audio/mp4', 'audio/aac'];
+const EXT = {
+  'audio/webm': '.webm', 'audio/ogg': '.ogg', 'audio/opus': '.opus', 'audio/mp4': '.m4a', 'audio/x-m4a': '.m4a',
+  'audio/aac': '.aac', 'audio/mpeg': '.mp3', 'audio/mp3': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav',
+  'audio/wave': '.wav', 'audio/flac': '.flac', 'audio/x-flac': '.flac',
+};
+
+/** The file extension for an audio MIME type ("audio/webm;codecs=opus" → ".webm"), or "". */
+export function extFor(mime) {
+  return EXT[String(mime || '').split(';')[0].trim().toLowerCase()] || '';
+}
+
+/** A name for a file with no usable name (pasted, or from a picker that gives none), from its type. */
+export function fileName(f) {
+  const n = f?.name || '';
+  if (/\.[a-z0-9]{1,8}$/i.test(n)) return n;
+  const ext = extFor(f?.type) || (/^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(f?.type || '') ? '.' + f.type.slice(6).replace('jpeg', 'jpg') : '');
+  return (n || (extFor(f?.type) ? 'audio' : f?.type?.startsWith('image/') ? 'image' : 'file')) + ext;
+}
+
+/** Whether a picked or dropped file is audio (by type, or by name when the picker gives no type). */
+export const isAudio = (f) => /^audio\//i.test(f?.type || '') || (!f?.type && AUDIO_EXT.test(f?.name || ''));
+
+/** The first type the recorder can make that Notes can store; "" to let a recorder without
+ * isTypeSupported pick (checked after recording); null when there is none. */
+export function pickType(MR) {
+  if (!MR) return null;
+  if (typeof MR.isTypeSupported !== 'function') return '';
+  return TYPES.find((t) => { try { return MR.isTypeSupported(t); } catch { return false; } }) ?? null;
+}
+
+export const MSG = {
+  insecure: 'Recording needs a secure page (HTTPS or this device). You can still import an audio file.',
+  nomedia: "This browser or app can't use the microphone. You can still import an audio file.",
+  norecorder: "This browser can't record audio. You can still import an audio file.",
+  codec: "This browser can't record in a format Notes can store (WebM, Ogg or MP4 audio). You can still import an audio file.",
+  denied: 'Microphone access is blocked. Allow it in the browser or app settings to record, or import an audio file.',
+  nomic: 'No microphone was found. You can still import an audio file.',
+  busy: 'The microphone is in use by another app. Close it and try again, or import an audio file.',
+  empty: 'Nothing was recorded.',
+  interrupted: 'Recording stopped early because the microphone went away. Listen before you attach it.',
+  gone: 'The note this memo was recorded in was renamed or deleted elsewhere. Attach it here, save the file, or discard it.',
+};
+
+/** Why recording can't start here (a MSG key), or "" when it can. */
+export function unsupported(env) {
+  if (!env.secure) return 'insecure';
+  if (typeof env.getUserMedia !== 'function') return 'nomedia';
+  if (typeof env.MediaRecorder !== 'function') return 'norecorder';
+  if (pickType(env.MediaRecorder) === null) return 'codec';
+  return '';
+}
+
+function micError(e) {
+  switch (e?.name) {
+    case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return MSG.denied;
+    case 'NotFoundError': case 'OverconstrainedError': case 'DevicesNotFoundError': return MSG.nomic;
+    case 'NotReadableError': case 'AbortError': case 'TrackStartError': return MSG.busy;
+    default: return 'Could not start recording: ' + (e?.message || e?.name || String(e));
+  }
+}
+
+const two = (n) => String(n).padStart(2, '0');
+/** "Voice memo 2026-12-13 05-30-12.webm" (local time; no characters a file name can't hold). */
+export function memoName(date, ext) {
+  return `Voice memo ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}${ext}`;
+}
+/** 75000 → "1:15". */
+export function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return Math.floor(s / 60) + ':' + two(s % 60);
+}
+/** 3500000 → "3.3 MB". */
+export function sizeText(n) {
+  return n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
+}
+
+/**
+ * The recorder. deps:
+ *   secure, getUserMedia(constraints), MediaRecorder   the browser's (absent where unsupported)
+ *   putBlob(file) → {hash}, call(action, args)        the Sol SDK
+ *   insert(markdown, target) → boolean                types the link into the open note when it
+ *                                                     is still target's note; false otherwise
+ *   onChange(view)                                    redraw
+ *   createURL, revokeURL, Blob, File, now, setInterval, clearInterval   (defaults: the browser's)
+ */
+export function createRecorder(deps) {
+  const d = {
+    createURL: (b) => URL.createObjectURL(b), revokeURL: (u) => URL.revokeObjectURL(u),
+    Blob: globalThis.Blob, File: globalThis.File, now: () => Date.now(),
+    setInterval: (f, ms) => setInterval(f, ms), clearInterval: (t) => clearInterval(t),
+    setTimeout: (f, ms) => setTimeout(f, ms), onChange() {}, ...deps,
+  };
+  let phase = 'idle', message = '', target = null, started = 0, elapsed = 0;
+  let stream = null, rec = null, chunks = [], type = '', timer = 0, interrupted = false;
+  let clip = null; // {blob, type, ext, name, url, target, markdown?}
+  let seq = 0; // bumps on every cancel, so a late permission answer or recorder event is ignored
+  let saveSeq = 0;
+
+  const view = () => ({
+    phase, message, target: clip?.target || target,
+    elapsed: phase === 'recording' ? d.now() - started : elapsed,
+    name: clip?.name || '', url: clip?.url || '', size: clip?.blob?.size || 0,
+    canAttach: !!clip?.ext, orphan: message === MSG.gone,
+  });
+  const emit = () => d.onChange(view());
+  const set = (p, msg = '') => { phase = p; message = msg; emit(); };
+
+  function release() {
+    if (timer) { d.clearInterval(timer); timer = 0; }
+    if (rec) { rec.ondataavailable = rec.onstop = rec.onerror = null; try { if (rec.state !== 'inactive') rec.stop(); } catch { /* already stopped */ } }
+    rec = null;
+    if (stream) for (const t of stream.getTracks()) { t.onended = null; try { t.stop(); } catch { /* gone */ } }
+    stream = null;
+  }
+  function dropClip() {
+    if (clip?.url) d.revokeURL(clip.url);
+    clip = null;
+  }
+  function failStart(msg) { release(); target = null; set('error', msg); return false; }
+
+  /** Starts recording into target's note. Call only from the Record button's click. */
+  async function record(t) {
+    if (phase === 'asking' || phase === 'recording' || phase === 'stopping' || phase === 'saving' || clip) return false;
+    const why = unsupported(d);
+    if (why) return failStart(MSG[why]);
+    const my = ++seq;
+    type = pickType(d.MediaRecorder);
+    target = t; interrupted = false; elapsed = 0;
+    set('asking');
+    let st;
+    try { st = await d.getUserMedia({ audio: true }); } catch (e) {
+      if (my !== seq) return false;
+      return failStart(micError(e));
+    }
+    if (my !== seq) { for (const tr of st.getTracks()) tr.stop(); return false; } // cancelled while asking
+    stream = st;
+    try { rec = type ? new d.MediaRecorder(st, { mimeType: type }) : new d.MediaRecorder(st); } catch { return failStart(MSG.codec); }
+    chunks = [];
+    rec.ondataavailable = (e) => { if (my === seq && e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => { if (my === seq) done(); };
+    rec.onerror = () => { if (my === seq) { interrupted = true; stop(); } };
+    for (const tr of st.getTracks()) tr.onended = () => { if (my === seq && phase === 'recording') { interrupted = true; stop(); } };
+    try { rec.start(1000); } catch (e) { return failStart('Could not start recording: ' + (e?.message || e)); }
+    started = d.now();
+    timer = d.setInterval(emit, 500);
+    set('recording');
+    return true;
+  }
+
+  /** Stops recording and keeps the clip for review. */
+  function stop() {
+    if (phase !== 'recording') return;
+    elapsed = d.now() - started;
+    if (timer) { d.clearInterval(timer); timer = 0; }
+    set('stopping');
+    const my = seq;
+    let waiting = false;
+    try { if (rec && rec.state !== 'inactive') { rec.stop(); waiting = true; } } catch { /* fall through */ }
+    // The mic goes off now, not when the recorder gets round to its stop event.
+    if (stream) for (const t of stream.getTracks()) { t.onended = null; try { t.stop(); } catch { /* gone */ } }
+    if (!waiting) { done(); return; }
+    d.setTimeout(() => { if (my === seq && phase === 'stopping') done(); }, 3000); // a recorder that never says stop
+  }
+  function done() {
+    const mime = (chunks[0]?.type || rec?.mimeType || type || '').trim();
+    const t = target;
+    release();
+    target = null;
+    if (!chunks.length || !chunks.some((c) => c.size)) { chunks = []; set('idle', MSG.empty); return; }
+    const blob = new d.Blob(chunks, { type: mime });
+    chunks = [];
+    const ext = extFor(mime);
+    clip = { blob, type: mime.split(';')[0], ext, name: memoName(new Date(d.now()), ext), url: d.createURL(blob), target: t };
+    if (!ext) set('error', MSG.codec);
+    else set('review', interrupted ? MSG.interrupted : '');
+  }
+
+  /** Takes an audio file the person picked (import fallback) into review, for target's note. */
+  function take(file, t) {
+    if (phase === 'asking' || phase === 'recording' || phase === 'stopping' || phase === 'saving' || clip) return false;
+    const name = fileName(file);
+    const ext = (AUDIO_EXT.exec(name)?.[0] || extFor(file.type)).toLowerCase();
+    clip = { blob: file, type: file.type || '', ext, name: ext && !name.toLowerCase().endsWith(ext) ? name + ext : name, url: d.createURL(file), target: t, imported: true };
+    elapsed = 0;
+    set('review');
+    return true;
+  }
+
+  /**
+   * Uploads the clip and attaches it to its own note, then types the link there if that note is
+   * open. Resolves to "inserted", "stored" (attached, the note isn't open: insertStored() later),
+   * "failed" (the clip is kept), or "busy"/"none" when there was nothing to do.
+   */
+  async function save() {
+    if (phase === 'saving') return 'busy';
+    if (!clip || !clip.ext || (phase !== 'review' && phase !== 'error')) return 'none';
+    const c = clip, my = ++saveSeq;
+    set('saving');
+    try {
+      const file = typeof d.File === 'function' ? new d.File([c.blob], c.name, { type: c.blob.type || c.type }) : c.blob;
+      const b = await d.putBlob(file);
+      if (my !== saveSeq || clip !== c) return 'none';
+      const r = await d.call('notes.attach', { note: c.target.path, name: c.name, blob: b.hash });
+      if (my !== saveSeq || clip !== c) return 'none';
+      c.markdown = r.markdown;
+    } catch (e) {
+      if (my !== saveSeq || clip !== c) return 'none';
+      set('error', e?.code === 'not_found' && /note/i.test(e?.message || '') ? MSG.gone : 'Could not attach the memo: ' + (e?.message || e) + '. It is kept here; try again.');
+      return 'failed';
+    }
+    return insertStored() ? 'inserted' : 'stored';
+  }
+  /** Types the attached clip's link into its note if that note is open now; true when it did. */
+  function insertStored() {
+    if (!clip?.markdown) return false;
+    if (!d.insert(clip.markdown, clip.target)) { set('stored'); return false; }
+    dropClip();
+    set('idle');
+    return true;
+  }
+  /** Gives up on a save in flight (a late answer is ignored); the clip stays for review. */
+  function cancelSave() {
+    if (phase !== 'saving') return;
+    saveSeq++;
+    set('review');
+  }
+  /** Moves a clip whose note went away to another note, by the person's choice. */
+  function retarget(t) {
+    if (!clip || phase === 'saving') return;
+    clip.target = t;
+    set(clip.markdown ? 'stored' : 'review');
+  }
+
+  /** Throws away whatever is in progress or waiting. A save in flight is cancelled first. */
+  function discard() {
+    seq++; saveSeq++;
+    release();
+    target = null; chunks = [];
+    dropClip();
+    set('idle');
+  }
+  /** The note was closed or switched, or the page hid: never keep the mic open for it. */
+  function leave() {
+    if (phase === 'asking') { seq++; release(); target = null; set('idle'); } else if (phase === 'recording') stop();
+  }
+  /** The app is going away: release everything. */
+  function destroy() { seq++; saveSeq++; release(); dropClip(); phase = 'idle'; }
+  /** Clears a message that has no clip behind it (a start failure, "nothing recorded"). */
+  function dismiss() { if (!clip && (phase === 'error' || phase === 'idle')) { target = null; set('idle'); } }
+
+  return { record, stop, take, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; } };
+}
+
+// ---------------------------------------------------------------- the panel
+
+/**
+ * Draws the recorder panel into el from a view and ctx {current (the clip's note is open),
+ * title (that note's title), canHere (a note is open to attach an orphan to)}. Rebuilt only when
+ * what it shows changes, so focus and the review player survive the clock ticking; only the
+ * clock updates in between. Buttons carry data-v (the app handles the clicks).
+ */
+export function renderPanel(el, v, ctx) {
+  const doc = el.ownerDocument;
+  const key = [v.phase, v.message, v.url, ctx.current, ctx.title, ctx.canHere].join('\u0001');
+  if (v.phase === 'idle' && !v.message) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
+  el.hidden = false;
+  const clockEl = el.querySelector('[data-clock]');
+  if (el.dataset.key === key) { if (clockEl) clockEl.textContent = clock(v.elapsed); return; }
+  const had = el.contains(doc.activeElement) ? doc.activeElement.dataset.v : null;
+  const changed = el.dataset.phase !== v.phase;
+  el.dataset.key = key; el.dataset.phase = v.phase;
+  const node = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const btn = (act, label, cls = '') => { const b = node('button', cls, label); b.type = 'button'; b.dataset.v = act; return b; };
+  const msg = node('p', 'vm-msg');
+  msg.setAttribute('role', 'status');
+  const row = node('div', 'vm-row');
+  const kids = [];
+  const forNote = !ctx.current && ctx.title ? ` for “${ctx.title}”` : '';
+  switch (v.phase) {
+    case 'asking':
+      msg.textContent = 'Waiting for microphone permission…';
+      row.append(btn('discard', 'Cancel'));
+      break;
+    case 'recording':
+    case 'stopping': {
+      const live = node('span', 'vm-live');
+      live.append(node('span', 'rec-dot'), node('span', '', 'Recording '), node('span', '', clock(v.elapsed)));
+      live.lastChild.dataset.clock = '';
+      msg.append(live);
+      const stop = btn('stop', 'Stop', 'primary');
+      stop.disabled = v.phase === 'stopping';
+      row.append(stop, btn('discard', 'Discard', 'danger'));
+      break;
+    }
+    case 'review':
+    case 'error':
+    case 'saving':
+    case 'stored': {
+      if (v.url) {
+        const au = node('audio', 'vm-player');
+        au.controls = true; au.preload = 'metadata'; au.src = v.url;
+        au.setAttribute('aria-label', 'Listen to the memo before attaching it');
+        kids.push(au);
+      }
+      const what = v.name ? `${v.name}${v.size ? ' · ' + sizeText(v.size) : ''}${forNote}` : '';
+      if (v.phase === 'saving') msg.textContent = `Attaching ${v.name}${forNote}…`;
+      else if (v.phase === 'stored') msg.textContent = ctx.current ? `${v.name} is in the attachments; insert its link here.` : `${v.name} is saved in the attachments${forNote}. Open that note to insert its link.`;
+      else msg.textContent = v.message || what;
+      if (v.phase === 'error' && v.message && what) kids.push(node('p', 'vm-sub muted', what));
+      if (v.phase === 'saving') row.append(btn('cancel', 'Cancel'));
+      else if (v.phase === 'stored') {
+        row.append(ctx.current ? btn('insert', 'Insert link', 'primary') : btn('open', 'Open note', 'primary'));
+      } else if (v.url) {
+        if (v.orphan) { if (ctx.canHere) row.append(btn('here', 'Attach here', 'primary')); } else if (!v.canAttach) { /* unknown format: download or discard only */ } else if (ctx.current) row.append(btn('attach', v.phase === 'error' ? 'Try again' : 'Attach', 'primary'));
+        else row.append(btn('open', 'Open note', 'primary'));
+      }
+      if (v.url && v.phase !== 'saving') {
+        const a = node('a', 'button vm-save', 'Save file');
+        a.href = v.url; a.download = v.name || 'voice memo';
+        a.dataset.v = 'savefile';
+        row.append(a);
+      }
+      if (v.phase !== 'saving') row.append(v.url ? btn('discard', v.phase === 'stored' ? 'Dismiss' : 'Discard', v.phase === 'stored' ? '' : 'danger') : btn('dismiss', 'Close'));
+      if (!v.url && v.phase === 'error') row.prepend(btn('import', 'Import audio file', 'primary'));
+      break;
+    }
+    case 'idle': // a message with no clip ("Nothing was recorded")
+      msg.textContent = v.message;
+      row.append(btn('dismiss', 'Close'));
+      break;
+  }
+  el.replaceChildren(msg, ...kids, row);
+  const want = had && el.querySelector(`[data-v="${had}"]`);
+  const active = doc.activeElement;
+  if (want) want.focus();
+  else if (changed && (!active || active === doc.body || active.dataset?.cmd === 'record')) row.querySelector('button:not([disabled])')?.focus();
+}
+
+// ---------------------------------------------------------------- playback in the preview
+
+/**
+ * Puts a native player after every link in root to a local audio attachment (href
+ * "/file?path=…" ending in an audio extension): controls, preload metadata, no autoplay. Players
+ * are kept in cache by URL and moved into the new preview on re-render, so a memo that is playing
+ * keeps playing while the note is edited. Returns the cache.
+ */
+export function enhanceAudio(root, cache = new Map()) {
+  const doc = root.ownerDocument, used = new Set();
+  for (const a of root.querySelectorAll('a[href^="/file?path="]')) {
+    const href = a.getAttribute('href');
+    let p = '';
+    try { p = new URLSearchParams(href.slice(5)).get('path') || ''; } catch { continue; }
+    if (!AUDIO_EXT.test(p)) continue;
+    let au = used.has(href) ? null : cache.get(href);
+    if (!au) {
+      au = doc.createElement('audio');
+      au.className = 'memo'; au.controls = true; au.preload = 'metadata'; au.src = href;
+      au.setAttribute('aria-label', 'Play ' + p.slice(p.lastIndexOf('/') + 1));
+      if (!used.has(href)) cache.set(href, au);
+    }
+    used.add(href);
+    a.after(au);
+  }
+  for (const [href, au] of cache) if (!used.has(href)) { au.pause?.(); cache.delete(href); }
+  return cache;
+}

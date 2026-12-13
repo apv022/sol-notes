@@ -113,7 +113,11 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	name := baseOf(rel)
-	ct := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	ext := strings.ToLower(path.Ext(name))
+	ct := audioType[ext]
+	if ct == "" {
+		ct = mime.TypeByExtension(ext)
+	}
 	switch {
 	case ct == "":
 		ct = "application/octet-stream"
@@ -125,11 +129,18 @@ func (a *App) serveFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "no-cache")
 	disp := "inline"
-	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "text/plain") {
+	if !strings.HasPrefix(ct, "image/") && !strings.HasPrefix(ct, "audio/") && !strings.HasPrefix(ct, "text/plain") {
 		disp = "attachment"
 	}
 	w.Header().Set("Content-Disposition", disp+"; filename*=UTF-8''"+urlEscape(name))
 	http.ServeContent(w, r, name, fi.ModTime(), f)
+}
+
+// audioType names the audio attachments Notes plays (voice memos and imported clips). The system
+// MIME table varies (Android has none), and a player needs a real audio type.
+var audioType = map[string]string{
+	".webm": "audio/webm", ".weba": "audio/webm", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+	".m4a": "audio/mp4", ".aac": "audio/aac", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac",
 }
 
 func urlEscape(s string) string {

@@ -7,5 +7,5 @@
 <ul id="results"></ul>
 <script type="module">
 import { run } from '../../../ui/kit/testing.js';
-run(() => import('./md.test.js'));
+run(() => Promise.all([import('./md.test.js'), import('./voice.test.js')]));
 </script>

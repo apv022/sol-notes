@@ -41,8 +41,11 @@
         <button type="button" data-cmd="link" aria-label="Link"><sol-icon name="link"></sol-icon></button>
         <button type="button" data-cmd="code" aria-label="Code">&lt;/&gt;</button>
         <button type="button" data-cmd="attach" aria-label="Attach an image or file"><sol-icon name="image"></sol-icon></button>
+        <button type="button" data-cmd="record" aria-label="Record a voice memo" title="Record a voice memo"><span class="rec-dot" aria-hidden="true"></span></button>
         <input id="file" type="file" multiple hidden>
+        <input id="audiofile" type="file" accept="audio/*" hidden>
       </div>
+      <section id="vm" class="vm" aria-label="Voice memo" hidden></section>
       <div id="ac" class="ac" role="listbox" hidden></div>
       <div class="panes">
         <div id="edpane" class="pane"><div class="hl-wrap"><pre id="hl" aria-hidden="true"></pre><textarea id="ta" spellcheck="true" aria-label="Note text" autocapitalize="sentences"></textarea></div></div>

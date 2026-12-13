@@ -90,3 +90,15 @@
   .hl-wrap { padding: var(--space-4) var(--space-4) calc(var(--safe-bottom) + var(--space-7)); }
 }
 .backlinks button strong { display: block; }
+
+/* voice memos (ui/voice.js): the recorder panel under the toolbar and players in the preview */
+.rec-dot { display: inline-block; width: .8em; height: .8em; border-radius: 50%; background: var(--red); vertical-align: middle; }
+.vm { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--surface); box-shadow: 0 var(--hairline) 0 var(--separator); }
+.vm-msg, .vm-sub { margin: 0; }
+.vm-live { display: inline-flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
+.vm[data-phase="recording"] .rec-dot { animation: vm-pulse 1.2s ease-in-out infinite; }
+@keyframes vm-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .vm[data-phase="recording"] .rec-dot { animation: none; } }
+.vm-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.vm-player, .md audio.memo { display: block; width: 100%; max-width: 28rem; }
+.md audio.memo { margin: var(--space-1) 0; }
