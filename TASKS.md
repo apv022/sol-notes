@@ -61,6 +61,16 @@ primary New note action; no glass, no pill-on-everything, no decorative outlines
 
 ## Beta 8: native Notes voice memos on desktop and Android
 
+- [ ] **Beta 8 Android: misleading microphone-in-use error.** APV tapped Record in Notes
+  after ending the Dot call and closing other apps; Notes still said the microphone was in
+  use by another app. Other-app ownership is not established. The recorder currently maps
+  NotReadableError, AbortError and TrackStartError to the same busy message. Reproduce on a
+  physical Android device in the Sol APK after a fresh launch and after ending a call;
+  distinguish OS mic access, WebView permission, capture startup and unreleased tracks.
+  Capture only the error name and lifecycle in diagnostics, never record or log audio without
+  consent. Verify record/stop/attach/play, a genuine mic conflict, and recovery afterward.
+
+
 - [ ] In the bundled Sol Notes on both desktop and Android, open a note and record with its own microphone control: Record → Stop → review → Attach → play. No external recorder or manual import on the happy path. Verify desktop in the actual Sol shell, not just a standalone browser demo.
 - [ ] Test microphone deny/allow, discard, and switching notes mid-recording. Capture starts only on Record, stops on exit and never attaches to the wrong note. Record on the laptop and play on the paired phone, then record on the phone and play on the laptop after sync. Use synthetic audio and record exact builds and devices tested.
 
