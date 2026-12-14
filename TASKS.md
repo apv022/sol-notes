@@ -5,6 +5,15 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Beta 9: name new notes and recordings
+
+- [ ] Let the user enter an optional title for a new note or voice recording without blocking
+  quick capture. If it is blank or whitespace, use the item's local creation date and time.
+  Keep the generated title stable through edits and sync, allow renaming later, and keep
+  filenames safe and collision-free. Do not rename existing notes or recordings.
+- [ ] Test custom titles, blank titles, two creations at the same time, and rename after sync.
+  Apply the same convention to any future standalone recorder.
+
 ## Beta 9: simplify the phone header and select notes like Files
 
 APV found the Notes editor's top ribbon crowded on the actual beta 8 phone, even though it
