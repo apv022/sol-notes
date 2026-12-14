@@ -63,7 +63,8 @@ primary New note action; no glass, no pill-on-everything, no decorative outlines
 
 - [ ] **Beta 8 Android: misleading microphone-in-use error.** APV tapped Record in Notes
   after ending the Dot call and closing other apps; Notes still said the microphone was in
-  use by another app. Other-app ownership is not established. The recorder currently maps
+  use by another app. Android App info showed Microphone was allowed, and no active mic
+  indicator appeared before the attempt. Other-app ownership is not established. The recorder currently maps
   NotReadableError, AbortError and TrackStartError to the same busy message. Reproduce on a
   physical Android device in the Sol APK after a fresh launch and after ending a call;
   distinguish OS mic access, WebView permission, capture startup and unreleased tracks.
