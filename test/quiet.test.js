@@ -1,6 +1,6 @@
 // The quiet layout: real index.html and app.css in a 320px frame (no app.js, no data).
 import { test, assert } from '../../../ui/kit/testing.js';
-import { mountTools } from '../ui/tools.js';
+import { mountTools, moreItems, NARROW_HEADER } from '../ui/tools.js';
 
 async function frame(width = 320) {
   let src = await (await fetch('../ui/index.html')).text();
@@ -69,3 +69,40 @@ for (const width of [320, 360]) {
     done();
   });
 }
+
+for (const width of [320, 360, 400]) {
+  test(`phone header at ${width}px: Back, switcher, Aa and More only, no overflow`, async () => {
+    const { d, done } = await frame(width);
+    const on = (sel) => [...d.querySelectorAll(sel)].filter((b) => b.getClientRects().length);
+    const head = d.querySelector('.ed-head');
+    const ids = on('.ed-head > *').map((e) => e.id || e.tagName.toLowerCase());
+    assert.deepEqual(ids, ['sol-nav', 'back', 'fmt', 'more'], 'visible header controls: ' + ids);
+    assert.ok(!shown(d, 'pin') && !shown(d, 'seg'), 'Pin and Edit/Preview are under More');
+    assert.ok(head.scrollWidth <= head.clientWidth, 'header fits');
+    assert.ok(d.documentElement.scrollWidth <= width, 'page has no horizontal overflow');
+    for (const e of on('.ed-head > *')) {
+      const r = e.getBoundingClientRect();
+      assert.ok(r.left >= 0 && r.right <= width, (e.id || e.tagName) + ' inside the viewport');
+      if (e.tagName === 'BUTTON') assert.ok(r.width >= 32 && r.height >= 32, (e.id || 'button') + ' keeps a touch-sized target: ' + r.width + 'x' + r.height);
+    }
+    done();
+  });
+}
+
+test('desktop and tablet widths keep the full header', async () => {
+  for (const width of [401, 600]) {
+    const { d, done } = await frame(width);
+    assert.ok(shown(d, 'pin') && shown(d, 'seg') && shown(d, 'fmt') && shown(d, 'more'), width + 'px keeps Pin and Edit/Preview in the header');
+    assert.ok(d.querySelector('.ed-head').scrollWidth <= d.querySelector('.ed-head').clientWidth, width + 'px fits');
+    done();
+  }
+});
+
+test('More menu: narrow layouts add Preview/Edit, Pin and Record; wide ones do not', () => {
+  const acts = (o) => moreItems(o).map((i) => i.act).join(',');
+  assert.equal(acts({ narrow: true, pinned: false, pane: 'edit' }), 'pane,pin,record,rename,move,delete');
+  assert.equal(acts({ narrow: false, pinned: false, pane: 'edit' }), 'rename,move,delete');
+  assert.equal(moreItems({ narrow: true, pinned: true, pane: 'preview' }).slice(0, 2).map((i) => i.label).join(','), 'Edit,Unpin');
+  assert.equal(NARROW_HEADER, '(max-width: 400px)');
+  assert.ok(moreItems({ narrow: false }).at(-1).danger);
+});

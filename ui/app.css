@@ -134,3 +134,11 @@
   }
 }
 .vm-title { width: 100%; max-width: 28rem; box-sizing: border-box; }
+
+.actions-menu { display: grid; gap: var(--space-1); }
+.actions-menu button { justify-content: flex-start; }
+/* Phone header: Back, the Sol switcher, Aa and More. Preview/Edit and Pin live under More. */
+@media (max-width: 400px) {
+  #seg, #pin { display: none; }
+  #fmt { margin-left: auto; }
+}

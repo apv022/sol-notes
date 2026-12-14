@@ -4,7 +4,7 @@
 import { call, putBlob, html, raw, render, esc } from '/sol.js';
 import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
-import { mountTools } from '/tools.js';
+import { mountTools, moreItems, NARROW_HEADER } from '/tools.js';
 import { createRecorder, renderPanel, enhanceAudio, fileName, stamp } from '/voice.js';
 
 const $ = (id) => document.getElementById(id);
@@ -703,20 +703,25 @@ async function newNote() {
     location.hash = '#/n/' + enc(r.path);
   } catch (e) { fail(e); }
 }
-$('pin').addEventListener('click', async () => {
+async function togglePin() {
   const c = state.cur;
   if (!c) return;
   try { await call('notes.pin', { path: c.path, pinned: !c.pinned }); c.pinned = !c.pinned; afterEdit(); await refresh(true); } catch (e) { fail(e); }
-});
+}
+$('pin').addEventListener('click', togglePin);
 $('more').addEventListener('click', () => {
   const c = state.cur;
   if (!c) return;
-  const d = dialog('Note', html`<div class="actions-menu"><button type="button" data-a="rename">Rename</button> <button type="button" data-a="move">Move to folder</button> <button type="button" class="danger" data-a="delete">Delete</button></div>`);
+  const items = moreItems({ narrow: matchMedia(NARROW_HEADER).matches, pinned: c.pinned, pane: state.pane });
+  const d = dialog('Note', html`<div class="actions-menu">${items.map((i) => html`<button type="button" class="${i.danger ? 'danger' : ''}" data-a="${i.act}">${i.label}</button>`)}</div>`);
   d.box.addEventListener('click', async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     d.close();
     try {
+      if (a === 'pane') { setPane(state.pane === 'preview' ? 'edit' : 'preview'); return; }
+      if (a === 'pin') { await togglePin(); return; }
+      if (a === 'record') { commands.record(); return; }
       await flush();
       if (a === 'rename') {
         const n = await ask({ title: 'Rename', label: 'Name (links to this note are updated)', value: stemOf(c.path), ok: 'Rename' });

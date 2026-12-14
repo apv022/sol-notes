@@ -10,13 +10,12 @@ and anything Sol (Codex) must pin or provide.
 APV confirmed Notes synced in both directions between phone and laptop on Dec 13. This does
 not close the Android microphone bug or verify simultaneous peer edits.
 
-## Beta 9: simplify the phone header and select notes like Files
+## Beta 9: select notes like Files
 
-APV found the Notes editor's top ribbon crowded on the actual beta 8 phone, even though it
-fits in narrow browser fixtures. Keep Back, the Sol switcher, and the main editing action
-easy to reach. Put Pin and occasional actions in More; keep recording and preview reachable
-without a row of always-visible controls. Leave the desktop layout alone unless testing finds
-a specific problem.
+Phone header (done, commit below): at 400 px and narrower the editor header is Back, the Sol
+switcher, Aa (formatting and Record) and More; Preview/Edit, Pin and Record are the first More
+entries; wider layouts are unchanged. Browser tests at 320/360/400/401/600 px. Still to see on
+the real APK: touch targets and Back feel.
 
 - [ ] Add Files-style selection to the **note list**, not to text in the editor. Long-press a
   note to enter selection on mobile, then tap to toggle. Preserve normal tap-to-open and
