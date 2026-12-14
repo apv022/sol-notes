@@ -5,6 +5,11 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Physical beta 8 Notes sync smoke
+
+APV confirmed Notes synced in both directions between phone and laptop on Dec 13. This does
+not close the Android microphone bug or verify simultaneous peer edits.
+
 ## Beta 9: name new notes and recordings
 
 - [ ] Let the user enter an optional title for a new note or voice recording without blocking
