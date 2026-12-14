@@ -10,15 +10,6 @@ and anything Sol (Codex) must pin or provide.
 APV confirmed Notes synced in both directions between phone and laptop on Dec 13. This does
 not close the Android microphone bug or verify simultaneous peer edits.
 
-## Beta 9: name new notes and recordings
-
-- [ ] Let the user enter an optional title for a new note or voice recording without blocking
-  quick capture. If it is blank or whitespace, use the item's local creation date and time.
-  Keep the generated title stable through edits and sync, allow renaming later, and keep
-  filenames safe and collision-free. Do not rename existing notes or recordings.
-- [ ] Test custom titles, blank titles, two creations at the same time, and rename after sync.
-  Apply the same convention to any future standalone recorder.
-
 ## Beta 9: simplify the phone header and select notes like Files
 
 APV found the Notes editor's top ribbon crowded on the actual beta 8 phone, even though it
@@ -66,16 +57,16 @@ primary New note action; no glass, no pill-on-everything, no decorative outlines
 
 ## Beta 8: native Notes voice memos on desktop and Android
 
-- [ ] **Beta 8 Android: misleading microphone-in-use error.** APV tapped Record in Notes
-  after ending the Dot call and closing other apps; Notes still said the microphone was in
-  use by another app. Android App info showed Microphone was allowed, and no active mic
-  indicator appeared before the attempt. Other-app ownership is not established. The recorder currently maps
-  NotReadableError, AbortError and TrackStartError to the same busy message. Reproduce on a
-  physical Android device in the Sol APK after a fresh launch and after ending a call;
-  distinguish OS mic access, WebView permission, capture startup and unreleased tracks.
-  Capture only the error name and lifecycle in diagnostics, never record or log audio without
-  consent. Verify record/stop/attach/play, a genuine mic conflict, and recovery afterward.
-
+- [ ] **Beta 8 Android microphone error (code done, APK check pending).** Notes no longer maps
+  NotReadableError/AbortError/TrackStartError to "in use by another app": it says it could not
+  start the microphone (another app only as one possible cause) and shows `Details: <ErrorName>
+  while <step>` (steps: getUserMedia, recorder-create, recorder-start, recorder, track-ended; no
+  audio, no message text). Permission, no-device, capture, format and recorder failures each have
+  their own message; every path stops all tracks; a retry after any failure works (browser tests
+  with stubbed getUserMedia). Sol is adding MODIFY_AUDIO_SETTINGS to the manifest, which should
+  be the real cause. On the APK after that manifest: fresh launch, Record, expect recording; on
+  an old build expect the new wording and `NotReadableError while getUserMedia`; then genuine
+  conflict (start a call, Record) and recover after ending it.
 
 - [ ] In the bundled Sol Notes on both desktop and Android, open a note and record with its own microphone control: Record → Stop → review → Attach → play. No external recorder or manual import on the happy path. Verify desktop in the actual Sol shell, not just a standalone browser demo.
 - [ ] Test microphone deny/allow, discard, and switching notes mid-recording. Capture starts only on Record, stops on exit and never attaches to the wrong note. Record on the laptop and play on the paired phone, then record on the phone and play on the laptop after sync. Use synthetic audio and record exact builds and devices tested.

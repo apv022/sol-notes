@@ -5,7 +5,7 @@ import { call, putBlob, html, raw, render, esc } from '/sol.js';
 import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
 import { mountTools } from '/tools.js';
-import { createRecorder, renderPanel, enhanceAudio, fileName } from '/voice.js';
+import { createRecorder, renderPanel, enhanceAudio, fileName, stamp } from '/voice.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $list = $('list'), $q = $('q'), $ta = $('ta'), $hl = $('hl'), $prev = $('prev');
@@ -203,7 +203,7 @@ async function open(path) {
   drawList();
   loadBacklinks();
   drawVoice();
-  if (/^# \n*$/.test(r.text)) { $ta.focus(); $ta.setSelectionRange(2, 2); }
+  if (state.fresh?.path === path) { const n = state.fresh.len; state.fresh = null; if (r.text.startsWith('# ')) { $ta.focus(); $ta.setSelectionRange(2, 2 + n); } } else if (/^# \n*$/.test(r.text)) { $ta.focus(); $ta.setSelectionRange(2, 2); }
 }
 
 function close() {
@@ -634,6 +634,10 @@ $('vm').addEventListener('click', async (e) => {
     case 'import': $('audiofile').click(); break;
   }
 });
+$('vm').addEventListener('input', (e) => { if (e.target.matches('[data-vtitle]')) voice.setTitle(e.target.value); });
+$('vm').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('[data-vtitle]')) { e.preventDefault(); $('vm').querySelector('[data-v="attach"]')?.click(); }
+});
 $('audiofile').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
   e.target.value = '';
@@ -689,7 +693,12 @@ for (const b of document.querySelectorAll('[data-new]')) b.addEventListener('cli
 async function newNote() {
   try {
     await flush();
-    const r = await call('notes.create', { folder: state.folder ?? '', title: 'Untitled', text: '# \n\n' });
+    // Named by its local creation date and time ("2026-12-13 20:43"); the file never changes name
+    // by itself. The heading is selected on open: type a title over it, or just start writing.
+    // notes.create adds " 2", " 3"... when another note was made in the same minute.
+    const title = stamp(new Date());
+    const r = await call('notes.create', { folder: state.folder ?? '', title, text: '# ' + title + '\n\n' });
+    state.fresh = { path: r.path, len: title.length };
     await refresh(true);
     location.hash = '#/n/' + enc(r.path);
   } catch (e) { fail(e); }

@@ -133,3 +133,4 @@
     margin: 0;
   }
 }
+.vm-title { width: 100%; max-width: 28rem; box-sizing: border-box; }

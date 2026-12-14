@@ -785,3 +785,39 @@ func TestAttachAudio(t *testing.T) {
 		t.Errorf("serve synced memo: %d %v", srec.Code, srec.Header())
 	}
 }
+
+// Notes made in the same minute under the app's default title keep distinct files (create adds
+// " 2"), nothing is renamed afterwards, and same-named recordings of different bytes get "-2".
+func TestStampedNamesSameMinute(t *testing.T) {
+	e := newEnv(t, nil)
+	title := "2026-12-13 20:43"
+	a := e.ok("notes.create", map[string]any{"title": title, "text": "# " + title + "\n\n"})
+	b := e.ok("notes.create", map[string]any{"title": title, "text": "# " + title + "\n\n"})
+	if a["path"] != "2026-12-13 20-43.md" || b["path"] != "2026-12-13 20-43 2.md" {
+		t.Fatalf("paths: %v %v", a["path"], b["path"])
+	}
+	// A heading typed later changes the title, never the file name; tidy_names leaves it alone.
+	e.ok("notes.write", map[string]any{"path": a["path"], "text": "# Standup\n\nx"})
+	if r := e.ok("notes.tidy_names", map[string]any{}); len(r["renamed"].([]any)) != 0 || !e.exists("2026-12-13 20-43.md") {
+		t.Errorf("a stamped note was renamed: %v", r)
+	}
+	// A blank heading falls back to the file name.
+	e.ok("notes.write", map[string]any{"path": b["path"], "text": "# \n\nx"})
+	found := false
+	for _, n := range e.ok("notes.list", map[string]any{})["notes"].([]any) {
+		if m := n.(map[string]any); m["path"] == b["path"] && m["title"] == "2026-12-13 20-43 2" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("blank heading should fall back to the file name")
+	}
+	e.ok("notes.write", map[string]any{"path": "2026-12-13 20-43 2.md", "text": "# x"})
+	one := base64.StdEncoding.EncodeToString([]byte("one"))
+	two := base64.StdEncoding.EncodeToString([]byte("two"))
+	r1 := e.ok("notes.attach", map[string]any{"note": "2026-12-13 20-43.md", "name": "2026-12-13 20-43.webm", "data": one})
+	r2 := e.ok("notes.attach", map[string]any{"note": "2026-12-13 20-43.md", "name": "2026-12-13 20-43.webm", "data": two})
+	if r1["path"] != "attachments/2026-12-13 20-43.webm" || r2["path"] != "attachments/2026-12-13 20-43-2.webm" {
+		t.Errorf("attach: %v %v", r1["path"], r2["path"])
+	}
+}

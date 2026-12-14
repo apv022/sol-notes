@@ -57,9 +57,13 @@ export const MSG = {
   codec: "This browser can't record in a format Notes can store (WebM, Ogg or MP4 audio). You can still import an audio file.",
   denied: 'Microphone access is blocked. Allow it in the browser or app settings to record, or import an audio file.',
   nomic: 'No microphone was found. You can still import an audio file.',
-  busy: 'The microphone is in use by another app. Close it and try again, or import an audio file.',
+  // Capture could not start. NotReadableError says only that the device could not be read: another
+  // app is one possible cause, a system block or a WebView missing an audio permission are others.
+  capture: "Couldn't start the microphone. Another app may be using it, or the system blocked capture. Try again, or import an audio file.",
+  recorder: "The recorder failed. Try again, or import an audio file.",
   empty: 'Nothing was recorded.',
   interrupted: 'Recording stopped early because the microphone went away. Listen before you attach it.',
+  recorderStopped: 'The recorder stopped because of an error. What was captured is kept; listen before you attach it.',
   gone: 'The note this memo was recorded in was renamed or deleted elsewhere. Attach it here, save the file, or discard it.',
 };
 
@@ -72,20 +76,30 @@ export function unsupported(env) {
   return '';
 }
 
+/** What a getUserMedia failure means: {msg, kind}. kind: denied | nodevice | capture | unsupported | other. */
 function micError(e) {
   switch (e?.name) {
-    case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return MSG.denied;
-    case 'NotFoundError': case 'OverconstrainedError': case 'DevicesNotFoundError': return MSG.nomic;
-    case 'NotReadableError': case 'AbortError': case 'TrackStartError': return MSG.busy;
-    case 'NotSupportedError': return MSG.nomedia; // e.g. Chromium with no way to show the permission prompt
-    default: return 'Could not start recording: ' + (e?.message || e?.name || String(e));
+    case 'NotAllowedError': case 'SecurityError': case 'PermissionDeniedError': return { kind: 'denied', msg: MSG.denied };
+    case 'NotFoundError': case 'OverconstrainedError': case 'DevicesNotFoundError': return { kind: 'nodevice', msg: MSG.nomic };
+    case 'NotReadableError': case 'AbortError': case 'TrackStartError': return { kind: 'capture', msg: MSG.capture };
+    case 'NotSupportedError': return { kind: 'unsupported', msg: MSG.nomedia }; // e.g. Chromium with no way to show the permission prompt
+    default: return { kind: 'other', msg: 'Could not start recording: ' + (e?.message || e?.name || String(e)) };
   }
 }
 
 const two = (n) => String(n).padStart(2, '0');
-/** "Voice memo 2026-12-13 05-30-12.webm" (local time; no characters a file name can't hold). */
+/** "2026-12-13 05-30.webm": the default name, the local time the clip was made (no characters a file name can't hold). */
 export function memoName(date, ext) {
-  return `Voice memo ${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}-${two(date.getMinutes())}-${two(date.getSeconds())}${ext}`;
+  return stamp(date, '-') + ext;
+}
+/** Local date and time to the minute: stamp(d) "2026-12-13 20:43" (a title), stamp(d, '-') "2026-12-13 20-43" (file names). */
+export function stamp(date, colon = ':') {
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${colon}${two(date.getMinutes())}`;
+}
+/** A person's title for a clip as a file stem: no characters a file name can't hold, at most 100. "" when nothing is left. */
+export function stemFor(title) {
+  const t = String(title || '').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '-').trim().replace(/^[ .-]+|[ .-]+$/g, '');
+  return Array.from(t).slice(0, 100).join('').trim();
 }
 /** 75000 → "1:15". */
 export function clock(ms) {
@@ -114,7 +128,8 @@ export function createRecorder(deps) {
     setTimeout: (f, ms) => setTimeout(f, ms), onChange() {}, ...deps,
   };
   let phase = 'idle', message = '', target = null, started = 0, elapsed = 0;
-  let stream = null, rec = null, chunks = [], type = '', timer = 0, interrupted = false;
+  let stream = null, rec = null, chunks = [], type = '', timer = 0, interrupted = false, recFailed = false;
+  let diag = null; // {name, step}: the last failure's error name and lifecycle step; never audio, never the message text
   let clip = null; // {blob, type, ext, name, url, target, markdown?}
   let seq = 0; // bumps on every cancel, so a late permission answer or recorder event is ignored
   let saveSeq = 0;
@@ -122,9 +137,10 @@ export function createRecorder(deps) {
   const view = () => ({
     phase, message, target: clip?.target || target,
     elapsed: phase === 'recording' ? d.now() - started : elapsed,
-    name: clip?.name || '', url: clip?.url || '', size: clip?.blob?.size || 0,
+    name: clip ? nameOf(clip) : '', title: clip?.title || '', at: clip?.at || 0, imported: !!clip?.imported, diag, url: clip?.url || '', size: clip?.blob?.size || 0,
     canAttach: !!clip?.ext, orphan: message === MSG.gone,
   });
+  const nameOf = (c) => (c.imported ? c.name : (stemFor(c.title) || c.stamp) + c.ext);
   const emit = () => d.onChange(view());
   const set = (p, msg = '') => { phase = p; message = msg; emit(); };
 
@@ -148,22 +164,29 @@ export function createRecorder(deps) {
     if (why) return failStart(MSG[why]);
     const my = ++seq;
     type = pickType(d.MediaRecorder);
-    target = t; interrupted = false; elapsed = 0;
+    target = t; interrupted = false; recFailed = false; elapsed = 0; diag = null;
     set('asking');
     let st;
     try { st = await d.getUserMedia({ audio: true }); } catch (e) {
       if (my !== seq) return false;
-      return failStart(micError(e));
+      diag = { name: e?.name || 'Error', step: 'getUserMedia' };
+      return failStart(micError(e).msg);
     }
     if (my !== seq) { for (const tr of st.getTracks()) tr.stop(); return false; } // cancelled while asking
     stream = st;
-    try { rec = type ? new d.MediaRecorder(st, { mimeType: type }) : new d.MediaRecorder(st); } catch { return failStart(MSG.codec); }
+    try { rec = type ? new d.MediaRecorder(st, { mimeType: type }) : new d.MediaRecorder(st); } catch (e) {
+      diag = { name: e?.name || 'Error', step: 'recorder-create' };
+      return failStart(e?.name === 'NotSupportedError' ? MSG.codec : MSG.recorder);
+    }
     chunks = [];
     rec.ondataavailable = (e) => { if (my === seq && e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => { if (my === seq) done(); };
-    rec.onerror = () => { if (my === seq) { interrupted = true; stop(); } };
-    for (const tr of st.getTracks()) tr.onended = () => { if (my === seq && phase === 'recording') { interrupted = true; stop(); } };
-    try { rec.start(1000); } catch (e) { return failStart('Could not start recording: ' + (e?.message || e)); }
+    rec.onerror = (e) => { if (my === seq) { interrupted = recFailed = true; diag = { name: e?.error?.name || e?.name || 'Error', step: 'recorder' }; stop(); } };
+    for (const tr of st.getTracks()) tr.onended = () => { if (my === seq && phase === 'recording') { interrupted = true; diag = { name: 'TrackEnded', step: 'track-ended' }; stop(); } };
+    try { rec.start(1000); } catch (e) {
+      diag = { name: e?.name || 'Error', step: 'recorder-start' };
+      return failStart(MSG.recorder);
+    }
     started = d.now();
     timer = d.setInterval(emit, 500);
     set('recording');
@@ -189,13 +212,13 @@ export function createRecorder(deps) {
     const t = target;
     release();
     target = null;
-    if (!chunks.length || !chunks.some((c) => c.size)) { chunks = []; set('idle', MSG.empty); return; }
+    if (!chunks.length || !chunks.some((c) => c.size)) { chunks = []; if (recFailed) set('error', MSG.recorder); else set('idle', MSG.empty); return; }
     const blob = new d.Blob(chunks, { type: mime });
     chunks = [];
     const ext = extFor(mime);
-    clip = { blob, type: mime.split(';')[0], ext, name: memoName(new Date(d.now()), ext), url: d.createURL(blob), target: t };
+    clip = { blob, type: mime.split(';')[0], ext, at: d.now(), stamp: stamp(new Date(d.now()), '-'), title: '', name: '', url: d.createURL(blob), target: t };
     if (!ext) set('error', MSG.codec);
-    else set('review', interrupted ? MSG.interrupted : '');
+    else set('review', interrupted ? (recFailed ? MSG.recorderStopped : MSG.interrupted) : '');
   }
 
   /** Takes an audio file the person picked (import fallback) into review, for target's note. */
@@ -220,10 +243,11 @@ export function createRecorder(deps) {
     const c = clip, my = ++saveSeq;
     set('saving');
     try {
-      const file = typeof d.File === 'function' ? new d.File([c.blob], c.name, { type: c.blob.type || c.type }) : c.blob;
+      const name = nameOf(c);
+      const file = typeof d.File === 'function' ? new d.File([c.blob], name, { type: c.blob.type || c.type }) : c.blob;
       const b = await d.putBlob(file);
       if (my !== saveSeq || clip !== c) return 'none';
-      const r = await d.call('notes.attach', { note: c.target.path, name: c.name, blob: b.hash });
+      const r = await d.call('notes.attach', { note: c.target.path, name, blob: b.hash });
       if (my !== saveSeq || clip !== c) return 'none';
       c.markdown = r.markdown;
     } catch (e) {
@@ -247,6 +271,8 @@ export function createRecorder(deps) {
     saveSeq++;
     set('review');
   }
+  /** The optional title for a recorded clip; blank (or only characters a file name can't hold) means its date and time. */
+  function setTitle(text) { if (clip && !clip.imported) clip.title = String(text || ''); }
   /** Moves a clip whose note went away to another note, by the person's choice. */
   function retarget(t) {
     if (!clip || phase === 'saving') return;
@@ -271,7 +297,7 @@ export function createRecorder(deps) {
   /** Clears a message that has no clip behind it (a start failure, "nothing recorded"). */
   function dismiss() { if (!clip && (phase === 'error' || phase === 'idle')) { target = null; set('idle'); } }
 
-  return { record, stop, take, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; } };
+  return { record, stop, take, setTitle, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; } };
 }
 
 // ---------------------------------------------------------------- the panel
@@ -284,7 +310,7 @@ export function createRecorder(deps) {
  */
 export function renderPanel(el, v, ctx) {
   const doc = el.ownerDocument;
-  const key = [v.phase, v.message, v.url, ctx.current, ctx.title, ctx.canHere].join('\u0001');
+  const key = [v.phase, v.message, v.url, ctx.current, ctx.title, ctx.canHere, v.diag?.name, v.diag?.step].join('\u0001');
   if (v.phase === 'idle' && !v.message) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
   el.hidden = false;
   const clockEl = el.querySelector('[data-clock]');
@@ -330,6 +356,14 @@ export function renderPanel(el, v, ctx) {
       else if (v.phase === 'stored') msg.textContent = ctx.current ? `${v.name} is in the attachments; insert its link here.` : `${v.name} is saved in the attachments${forNote}. Open that note to insert its link.`;
       else msg.textContent = v.message || what;
       if (v.phase === 'error' && v.message && what) kids.push(node('p', 'vm-sub muted', what));
+      if (v.diag && v.phase === 'error') kids.push(node('p', 'vm-sub muted vm-diag', `Details: ${v.diag.name} while ${v.diag.step}`));
+      if (v.url && v.canAttach && !v.imported && (v.phase === 'review' || v.phase === 'error')) {
+        const t = node('input', 'vm-title');
+        t.type = 'text'; t.value = v.title; t.placeholder = v.at ? 'Title (optional): ' + stamp(new Date(v.at)) : 'Title (optional)';
+        t.maxLength = 100; t.autocomplete = 'off'; t.dataset.vtitle = '';
+        t.setAttribute('aria-label', 'Title for this memo (optional; blank uses the date and time)');
+        kids.push(t);
+      }
       if (v.phase === 'saving') row.append(btn('cancel', 'Cancel'));
       else if (v.phase === 'stored') {
         row.append(ctx.current ? btn('insert', 'Insert link', 'primary') : btn('open', 'Open note', 'primary'));

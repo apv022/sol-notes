@@ -2,7 +2,7 @@
 // Every clip is synthetic bytes. Open test/index.html in a browser (make browser-test).
 import { test, assert } from '../../../ui/kit/testing.js';
 import { render as mdRender } from '../ui/md.js';
-import { createRecorder, renderPanel, enhanceAudio, extFor, fileName, isAudio, pickType, memoName, clock, MSG, AUDIO_EXT, fixDuration } from '../ui/voice.js';
+import { createRecorder, renderPanel, enhanceAudio, extFor, fileName, isAudio, pickType, memoName, stamp, stemFor, clock, MSG, AUDIO_EXT, fixDuration } from '../ui/voice.js';
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 function deferred() { let resolve, reject; const p = new Promise((a, b) => { resolve = a; reject = b; }); return { p, resolve, reject }; }
@@ -60,7 +60,9 @@ test('helpers: types, names, clock', () => {
   assert.equal(fileName(new Blob(['x'], { type: 'image/png' })), 'image.png');
   assert.equal(fileName(new Blob(['x'])), 'file');
   assert.ok(isAudio(new File(['x'], 'a.webm')) && isAudio(new Blob(['x'], { type: 'audio/wav' })) && !isAudio(new Blob(['x'], { type: 'image/png' })));
-  assert.equal(memoName(new Date(2026, 11, 13, 5, 30, 12), '.webm'), 'Voice memo 2026-12-13 05-30-12.webm');
+  assert.equal(memoName(new Date(2026, 11, 13, 5, 30, 12), '.webm'), '2026-12-13 05-30.webm');
+  assert.equal(stamp(new Date(2026, 11, 13, 20, 43)), '2026-12-13 20:43');
+  assert.equal(stemFor('  Trip: day/1?  '), 'Trip- day-1'); assert.equal(stemFor(' . '), ''); assert.equal(stemFor('x'.repeat(300)).length, 100);
   assert.ok(!/[<>:"/\\|?*]/.test(memoName(new Date(), '.webm')));
   assert.equal(clock(75500), '1:15');
   assert.equal(pickType(FakeRec), 'audio/webm;codecs=opus');
@@ -86,7 +88,7 @@ test('record → stop → review → attach → link typed into its own note', a
   assert.ok(micOff(log), 'mic released on stop');
   const v = rec.view();
   assert.equal(v.phase, 'review');
-  assert.ok(/^Voice memo \d{4}-\d\d-\d\d \d\d-\d\d-\d\d\.webm$/.test(v.name), v.name);
+  assert.ok(/^\d{4}-\d\d-\d\d \d\d-\d\d\.webm$/.test(v.name), v.name);
   assert.equal(v.url, log.urls[0]);
   assert.equal(rec.clip.blob.type, 'audio/webm;codecs=opus');
   assert.equal(await rec.save(), 'inserted');
@@ -95,14 +97,14 @@ test('record → stop → review → attach → link typed into its own note', a
   assert.equal(log.puts[0].type, 'audio/webm;codecs=opus');
   assert.deepEqual(log.calls[0], ['notes.attach', { note: 'Trip.md', name: v.name, blob: 'sha256:' + 'a'.repeat(64) }]);
   assert.equal(log.inserts.length, 1);
-  assert.ok(log.inserts[0][0].startsWith('[Voice memo') && !log.inserts[0][0].startsWith('!'), 'plain link, not image syntax');
+  assert.ok(log.inserts[0][0].startsWith('[' + v.name) && !log.inserts[0][0].startsWith('!'), 'plain link, not image syntax');
   assert.equal(log.inserts[0][1], 'Trip.md');
   assert.deepEqual(log.revoked, log.urls, 'object URL revoked');
   assert.equal(rec.view().phase, 'idle');
 });
 
 test('denied, missing and busy microphones explain and offer import', async () => {
-  for (const [name, msg] of [['NotAllowedError', MSG.denied], ['NotFoundError', MSG.nomic], ['NotReadableError', MSG.busy], ['NotSupportedError', MSG.nomedia]]) {
+  for (const [name, msg] of [['NotAllowedError', MSG.denied], ['NotFoundError', MSG.nomic], ['NotReadableError', MSG.capture], ['TrackStartError', MSG.capture], ['AbortError', MSG.capture], ['SecurityError', MSG.denied], ['OverconstrainedError', MSG.nomic], ['NotSupportedError', MSG.nomedia]]) {
     const { rec } = setup({ getUserMedia: () => Promise.reject(Object.assign(new Error('no'), { name })) });
     assert.equal(await rec.record({ path: 'a.md' }), false);
     const v = rec.view();
@@ -112,10 +114,106 @@ test('denied, missing and busy microphones explain and offer import', async () =
     renderPanel(el, v, { current: true, title: 'a', canHere: true });
     assert.ok(el.querySelector('[data-v="import"]'), 'import offered');
     assert.ok(el.textContent.includes(msg));
+    assert.deepEqual(v.diag, { name, step: 'getUserMedia' }, 'only the error name and step are kept');
+    assert.ok(el.textContent.includes(`Details: ${name} while getUserMedia`));
     el.remove();
     rec.dismiss();
     assert.equal(rec.view().phase, 'idle');
   }
+});
+
+test('NotReadableError is not reported as another app holding the microphone', async () => {
+  assert.ok(!/in use by another app/i.test(MSG.capture));
+  assert.ok(/another app may be/i.test(MSG.capture), 'another app only as one possible cause');
+  for (const m of Object.values(MSG)) assert.ok(!/is in use by another app/i.test(m), m);
+});
+
+test('a failed start releases the mic and a retry works, for each failure', async () => {
+  for (const name of ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'AbortError']) {
+    let fail = true;
+    const s = setup({ async getUserMedia() { if (fail) throw Object.assign(new Error('x'), { name }); const tr = track(); s.log.tracks.push(tr); return stream([tr]); } });
+    assert.equal(await s.rec.record({ path: 'a.md' }), false);
+    assert.equal(s.rec.view().phase, 'error');
+    fail = false;
+    assert.equal(await s.rec.record({ path: 'a.md' }), true, name + ': retry');
+    assert.equal(s.rec.view().phase, 'recording');
+    assert.equal(s.rec.view().diag, null);
+    s.rec.stop(); await tick();
+    assert.ok(micOff(s.log));
+    s.rec.discard();
+  }
+});
+
+test('recorder and format failures are told apart from microphone failures', async () => {
+  class NoStart extends FakeRec { start() { throw Object.assign(new Error('x'), { name: 'InvalidStateError' }); } }
+  let s = setup({ MediaRecorder: NoStart });
+  assert.equal(await s.rec.record({ path: 'a.md' }), false);
+  assert.equal(s.rec.view().message, MSG.recorder);
+  assert.deepEqual(s.rec.view().diag, { name: 'InvalidStateError', step: 'recorder-start' });
+  assert.ok(micOff(s.log));
+  class BadFmt extends FakeRec { constructor() { super(); throw Object.assign(new Error('x'), { name: 'NotSupportedError' }); } }
+  s = setup({ MediaRecorder: BadFmt });
+  await s.rec.record({ path: 'a.md' });
+  assert.equal(s.rec.view().message, MSG.codec);
+  assert.deepEqual(s.rec.view().diag, { name: 'NotSupportedError', step: 'recorder-create' });
+  // A recorder error mid-recording keeps what exists and says the recorder failed.
+  s = setup();
+  await s.rec.record({ path: 'a.md' });
+  FakeRec.last.onerror({ error: { name: 'EncodingError' } });
+  await tick();
+  assert.equal(s.rec.view().phase, 'review');
+  assert.equal(s.rec.view().message, MSG.recorderStopped);
+  assert.deepEqual(s.rec.view().diag, { name: 'EncodingError', step: 'recorder' });
+  assert.ok(micOff(s.log));
+  s.rec.discard();
+  // A recorder error before any data is an error, not "nothing was recorded".
+  class Dead extends FakeRec { stop() { this.state = 'inactive'; setTimeout(() => this.onstop?.(), 0); } }
+  s = setup({ MediaRecorder: Dead });
+  await s.rec.record({ path: 'a.md' });
+  FakeRec.last.onerror({});
+  await tick();
+  assert.equal(s.rec.view().phase, 'error'); assert.equal(s.rec.view().message, MSG.recorder);
+  // The track ending is its own step.
+  s = setup();
+  await s.rec.record({ path: 'a.md' });
+  s.log.tracks[0].onended();
+  assert.deepEqual(s.rec.view().diag, { name: 'TrackEnded', step: 'track-ended' });
+  await tick(); s.rec.discard();
+});
+
+test('every track is stopped on every way out, with several tracks', async () => {
+  for (const exit of ['stop', 'discard', 'leave', 'destroy']) {
+    const trs = [track(), track()];
+    const s = setup({ async getUserMedia() { return stream(trs); } });
+    await s.rec.record({ path: 'a.md' });
+    s.rec[exit](); await tick();
+    assert.ok(trs.every((t) => t.stopped), exit);
+    s.rec.destroy();
+  }
+});
+
+test('the default name is the local date and time; a title is optional; same-minute clips stay distinct', async () => {
+  const now = new Date(2026, 11, 13, 20, 43, 5).getTime();
+  const a = await recorded({ now: () => now });
+  assert.equal(a.rec.view().name, '2026-12-13 20-43.webm');
+  a.rec.setTitle('   '); assert.equal(a.rec.view().name, '2026-12-13 20-43.webm', 'blank title keeps the date');
+  const el = document.createElement('section');
+  renderPanel(el, a.rec.view(), { current: true, title: 'a', canHere: true });
+  const inp = el.querySelector('[data-vtitle]');
+  assert.ok(inp && inp.placeholder.includes('2026-12-13 20:43'), 'optional title field');
+  a.rec.setTitle('Standup: notes');
+  assert.equal(a.rec.view().name, 'Standup- notes.webm');
+  assert.equal(await a.rec.save(), 'inserted');
+  assert.equal(a.log.calls[0][1].name, 'Standup- notes.webm');
+  assert.equal(a.log.puts[0].name, 'Standup- notes.webm');
+  // Quick capture: no title typed, the clip saves under the stamp, and a second one a few seconds later gets the same
+  // stem (notes.attach adds -2 to a different clip; see TestAttachSameMinute).
+  const b = await recorded({ now: () => now + 20000 });
+  const c = await recorded({ now: () => now + 30000 });
+  assert.equal(b.rec.view().name, c.rec.view().name);
+  assert.equal(await b.rec.save(), 'inserted');
+  assert.equal(b.log.calls[0][1].name, '2026-12-13 20-43.webm');
+  c.rec.discard();
 });
 
 test('unsupported pages never ask for the mic', async () => {
