@@ -4,6 +4,7 @@
 import { call, putBlob, html, raw, render, esc } from '/sol.js';
 import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
+import { bindSelect, revalidate, inOrder, settle } from '/select.js';
 import { mountTools, moreItems, NARROW_HEADER } from '/tools.js';
 import { createRecorder, renderPanel, enhanceAudio, fileName, stamp } from '/voice.js';
 
@@ -23,6 +24,7 @@ const state = {
   rev: undefined, all: [], folders: [], tags: [],
   folder: null, tag: null, pinned: false, // filters
   query: '', results: null, shown: 200,
+  sel: new Set(), selTouch: false, selPush: false, // list selection (ui/select.js); selTouch: entered by long press
   cur: null, // {path, etag, saved, dirty, saving, pinned}
   pane: store.get('notes-pane', 'edit'),
   titles: new Map(), // lowercase stem/title -> path
@@ -123,11 +125,12 @@ const plainSnip = (t) => (t || '').replace(/^\s*(?:[>#]+\s*|[-*+]\s+(?:\[[ xX]\]
 const sunIcon = (name) => html`<sol-icon name="${name}"></sol-icon>`;
 function noteRow(n, snippetHTML) {
   return html`<div data-item class="note" data-path="${n.path}" ${raw(cur(n.path))}>
-    <div class="line"><span class="row-title">${n.title}</span>${n.pinned ? html`<span class="pin" title="Pinned">${sunIcon('pin')}</span>` : ''}</div>
+    <div class="line"><span class="pick" aria-hidden="true"></span><span class="row-title">${n.title}</span>${n.pinned ? html`<span class="pin" title="Pinned">${sunIcon('pin')}</span>` : ''}</div>
     <div class="line sub"><span class="when">${fmtTime(n.mtime)}</span><span class="snip">${snippetHTML}</span></div>
     ${n.folder ? html`<div class="line folder">${sunIcon('folder')}<span>${n.folder}</span></div>` : ''}</div>`;
 }
-function drawList() {
+function drawList() { drawListRows(); syncSel(); }
+function drawListRows() {
   if (state.results) {
     render($list, state.results.length ? html`${state.results.map((r) => noteRow(r, raw(renderInline(r.snippet || '', {}))))}`
       : html`<div slot="empty" class="empty"><h3>No matches</h3><p>Try fewer words or a prefix.</p></div>`);
@@ -176,7 +179,103 @@ $list.addEventListener('click', (e) => {
   const it = e.target.closest('[data-path]');
   if (it) location.hash = '#/n/' + enc(it.dataset.path);
 });
-$list.addEventListener('sol-select', (e) => { const p = e.detail?.dataset?.path; if (p) location.hash = '#/n/' + enc(p); });
+$list.addEventListener('sol-select', (e) => { // Enter on a row: open it in normal browsing
+  const p = e.detail?.dataset?.path;
+  if (!p) return;
+  if (state.sel.size) exitSel({ noHistory: true });
+  location.hash = '#/n/' + enc(p);
+});
+
+// ---------- selecting notes in the list ----------
+
+const rowEls = () => [...$list.querySelectorAll(':scope > [data-item][data-path]')];
+const listOrder = () => rowEls().map((e) => e.dataset.path);
+/** Keeps the selection to notes still listed (after a filter, a search or a sync) and shows it. */
+function syncSel() {
+  const order = listOrder();
+  state.sel = revalidate(state.sel, order);
+  if (!state.sel.size && (state.selTouch || state.selPush)) { exitSel(); return; }
+  drawSel();
+}
+function drawSel() {
+  const n = state.sel.size;
+  $app.toggleAttribute('data-selecting', n > 0);
+  for (const el of rowEls()) {
+    const on = state.sel.has(el.dataset.path);
+    el.classList.toggle('sel', on);
+    if (n) el.setAttribute('aria-selected', String(on)); else el.removeAttribute('aria-selected');
+  }
+  $('selbar').hidden = !n;
+  $('selcount').textContent = n ? n + ' selected' : '';
+}
+function exitSel({ noHistory = false } = {}) {
+  state.sel = new Set(); state.selTouch = false;
+  drawSel();
+  if (state.selPush) { state.selPush = false; if (!noHistory) history.back(); }
+}
+// Android Back (and the browser's) leaves selection first; the entry is pushed on a long press.
+window.addEventListener('popstate', () => { if (state.selPush) { state.selPush = false; exitSel({ noHistory: true }); } });
+const selCtl = bindSelect($list, {
+  rows: rowEls,
+  state: () => ({ sel: state.sel, touch: state.selTouch, current: state.cur?.path || null }),
+  change(sel, { touch }) {
+    state.sel = sel; state.selTouch = touch;
+    if (!sel.size) { exitSel(); return; }
+    if (touch && !state.selPush) { history.pushState({ notesSel: 1 }, ''); state.selPush = true; }
+    drawSel();
+  },
+  clear: () => exitSel({ noHistory: true }),
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || !state.sel.size || document.querySelector('sol-dialog') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  e.preventDefault(); exitSel();
+});
+$('selbar').addEventListener('click', async (e) => {
+  const a = e.target.closest('[data-sel]')?.dataset.sel;
+  if (a === 'done') exitSel(); else if (a === 'move') await selMove(); else if (a === 'delete') await selDelete();
+});
+/** Reports a bulk action: failures stay selected; the rest are done. */
+async function selDone(results, verb, doVerb) {
+  const r = settle(results, verb, doVerb);
+  state.sel = r.sel;
+  await refresh(true);
+  if (r.message) toast(r.message, { kind: 'error' });
+  else toast(`${verb} ${plural(results.length, 'note')}`);
+  if (!state.sel.size) exitSel(); else drawSel();
+}
+async function selMove() {
+  const paths = inOrder(state.sel, listOrder());
+  if (!paths.length) return;
+  try {
+    const f = await ask({ title: 'Move', label: `Folder for ${plural(paths.length, 'note')}`, value: '', options: ['', ...state.folders], ok: 'Move' });
+    if (f === null) return;
+    await flush();
+    const results = [];
+    for (const p of paths) {
+      try {
+        if (dirOf(p) !== f) {
+          const r = await call('notes.move', { from: p, to: joinp(f, baseOf(p)) });
+          if (state.cur?.path === p) { renamed(p, r.path); state.cur.path = r.path; history.replaceState(null, '', '#/n/' + enc(r.path)); }
+        }
+        results.push({ path: p, error: null });
+      } catch (error) { results.push({ path: p, error }); }
+    }
+    await selDone(results, 'Moved', 'move');
+  } catch (err) { fail(err); }
+}
+async function selDelete() {
+  const paths = inOrder(state.sel, listOrder());
+  if (!paths.length) return;
+  if (!await confirmBox(`Delete ${plural(paths.length, 'note')}?`, `${paths.length === 1 ? `"${stemOf(paths[0])}" is` : 'They are'} deleted on all your devices.`, 'Delete')) return;
+  try {
+    await flush();
+    const results = [];
+    for (const p of paths) {
+      try { await call('notes.delete', { paths: [p] }); results.push({ path: p, error: null }); if (state.cur?.path === p) { close(); location.hash = '#/'; } } catch (error) { results.push({ path: p, error }); }
+    }
+    await selDone(results, 'Deleted', 'delete');
+  } catch (err) { fail(err); }
+}
 
 // ---------- opening, saving ----------
 

@@ -20,6 +20,12 @@
     </header>
     <input id="q" type="search" placeholder="Search notes and #tags" aria-label="Search notes" autocomplete="off">
     <nav id="filters" class="chips" aria-label="Folders and tags" hidden></nav>
+    <div id="selbar" class="selbar" role="toolbar" aria-label="Selected notes" hidden>
+      <span id="selcount" class="selcount" aria-live="polite"></span>
+      <button type="button" class="ghost" data-sel="move">Move</button>
+      <button type="button" class="danger" data-sel="delete">Delete</button>
+      <button type="button" class="ghost" data-sel="done">Done</button>
+    </div>
     <sol-list id="list" class="plain"></sol-list>
     <footer id="listfoot"><span id="count" class="muted"></span><button class="plain icon-btn" type="button" aria-label="New note" data-new><sol-icon name="edit"></sol-icon></button></footer>
   </aside>

@@ -106,3 +106,27 @@ test('More menu: narrow layouts add Preview/Edit, Pin and Record; wide ones do n
   assert.equal(NARROW_HEADER, '(max-width: 400px)');
   assert.ok(moreItems({ narrow: false }).at(-1).danger);
 });
+
+for (const width of [320, 360]) {
+  test(`selection bar at ${width}px: count, Move, Delete and Done fit, rows show their state`, async () => {
+    const { d, done } = await frame(width);
+    d.getElementById('app').dataset.view = 'list';
+    const list = d.getElementById('list');
+    list.innerHTML = ['One', 'Two'].map((t, i) => `<div data-item class="note${i ? ' sel' : ''}" data-path="${t}.md"><div class="line"><span class="pick"></span><span class="row-title">${t} with a long title that has to be cut off at the edge</span></div></div>`).join('');
+    d.getElementById('app').setAttribute('data-selecting', '');
+    const bar = d.getElementById('selbar');
+    bar.hidden = false;
+    d.getElementById('selcount').textContent = '12 selected';
+    assert.ok(shown(d, 'selbar'));
+    assert.ok(bar.scrollWidth <= bar.clientWidth, 'bar fits');
+    for (const b of bar.querySelectorAll('button')) {
+      const r = b.getBoundingClientRect();
+      assert.ok(r.left >= 0 && r.right <= width && r.height >= 32, b.dataset.sel + ' inside and touch-sized');
+    }
+    assert.ok(d.documentElement.scrollWidth <= width, 'no horizontal overflow');
+    assert.ok(d.defaultView.getComputedStyle(list.querySelector('.pick')).display !== 'none', 'checkmark circle shown while selecting');
+    d.getElementById('app').removeAttribute('data-selecting');
+    assert.equal(d.defaultView.getComputedStyle(list.querySelector('.pick')).display, 'none', 'and hidden otherwise');
+    done();
+  });
+}

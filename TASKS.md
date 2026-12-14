@@ -10,23 +10,21 @@ and anything Sol (Codex) must pin or provide.
 APV confirmed Notes synced in both directions between phone and laptop on Dec 13. This does
 not close the Android microphone bug or verify simultaneous peer edits.
 
-## Beta 9: select notes like Files
+## Beta 9: phone header and list selection: APK check pending
 
-Phone header (done, commit below): at 400 px and narrower the editor header is Back, the Sol
-switcher, Aa (formatting and Record) and More; Preview/Edit, Pin and Record are the first More
-entries; wider layouts are unchanged. Browser tests at 320/360/400/401/600 px. Still to see on
-the real APK: touch targets and Back feel.
+Done in code (browser-tested, plus a scripted run of the real app against notes-dev in headless
+Firefox; no device): phone header at 400 px and narrower is Back, Sol switcher, Aa, More
+(Preview/Edit, Pin, Record live in More); list selection after sol-files: long press (450 ms)
+enters, tap toggles, compact bar (count, Move, Delete, Done), Ctrl/Cmd-click, Shift-click,
+Space, Ctrl/Cmd+A, Escape; plain click or Enter opens and ends the selection; delete confirms the
+count; partial failures stay selected; selection is revalidated on every list redraw (filter,
+search, sync); Back (history entry pushed on long press) leaves selection first.
 
-- [ ] Add Files-style selection to the **note list**, not to text in the editor. Long-press a
-  note to enter selection on mobile, then tap to toggle. Preserve normal tap-to-open and
-  vertical scroll. Show a compact count, Done, and relevant bulk actions only while selected.
-- [ ] On desktop support Ctrl/Cmd-click toggles, Shift-click range, keyboard focus, Escape to
-  clear, and Enter to open the focused note in normal browsing. Keep normal editor shortcuts.
-  Start with Move and Delete using the existing note actions; confirm destructive counts,
-  report partial failures, and revalidate selection after filters or sync change the list.
-- [ ] Verify on the real Android APK plus desktop keyboard. At 320 and 360 px, check one easy
-  route to the Sol switcher, editing and preview still usable, no overflow, long-press without
-  stealing a scroll, and Back first exits selection without losing an edit.
+- [ ] On the real APK plus a desktop keyboard: at 320 and 360 px, long press does not steal a
+  vertical scroll (scroll a long list starting on a row), no text-selection handles or system
+  context menu appear on a long press, Back leaves selection first without losing an unsaved
+  edit, the Sol switcher is one tap, Preview/Edit under More works. Known: opening a note with
+  Enter while in touch selection leaves one extra history entry (one harmless extra Back).
 
 ## Beta 8: phone editor launcher
 
