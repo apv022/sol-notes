@@ -129,3 +129,5 @@ for review before any code:
 ## v0.3.0 verification on 6042dca plus standalone recording
 
 Voice Notes uses the existing microphone diagnostics and saves individual files in voice-notes/ with their actual audio extension. Blank titles use the local recording time. Rename keeps the extension. No Markdown or cloud service is required. make check passed, including TestStandaloneRecording, and 58 isolated browser tests passed with synthetic audio. Physical mic capture, paired playback after relaunch and optional local transcription remain open. No cloud fallback.
+
+Sol v0.3.0 db3a095 includes 1fa64ca. Local browser suite passed. Bundled updates dispatch from main to Sol. Workflow lint passed. Hosted dispatch awaits SOL_DISPATCH_TOKEN. No separate app tag.
