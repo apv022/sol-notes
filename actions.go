@@ -53,6 +53,9 @@ func (a *App) registerActions(act *sol.Actions) {
 	h("notes.backlinks", a.actBacklinks)
 	h("notes.toggle_task", a.actToggle)
 	h("notes.attach", a.actAttach)
+	h("notes.recordings", a.recordings)
+	h("notes.recording", func(ctx context.Context, c sol.Call) (any, error) { return a.storeMedia(ctx, c, true) })
+	h("notes.rename_recording", a.renameRecording)
 	h("notes.pin", a.actPin)
 	h("notes.tidy_names", a.actTidyNames)
 }
@@ -643,6 +646,10 @@ var blockedExt = map[string]bool{".html": true, ".htm": true, ".xhtml": true, ".
 var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".avif": true, ".bmp": true, ".svg": true}
 
 func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
+	return a.storeMedia(ctx, c, false)
+}
+
+func (a *App) storeMedia(ctx context.Context, c sol.Call, standalone bool) (any, error) {
 	var in struct {
 		Note string `json:"note"`
 		Name string `json:"name"`
@@ -653,7 +660,7 @@ func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
 		return nil, bad("%v", err)
 	}
 	note, err := cleanNote(in.Note)
-	if err != nil {
+	if err != nil && !standalone {
 		return nil, bad("%v", err)
 	}
 	if (in.Blob == "") == (in.Data == "") {
@@ -699,12 +706,19 @@ func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
 	}
 	a.wmu.Lock()
 	defer a.wmu.Unlock()
-	if full, err := a.abs(note); err != nil {
-		return nil, bad("%v", err)
-	} else if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
-		return nil, missing("note")
+	dir := voiceDir
+	if standalone {
+		if audioType[ext] == "" {
+			return nil, bad("unsupported audio format")
+		}
+	} else {
+		if full, err := a.abs(note); err != nil {
+			return nil, bad("%v", err)
+		} else if fi, err := os.Lstat(full); err != nil || !fi.Mode().IsRegular() {
+			return nil, missing("note")
+		}
+		dir = join(dirOf(note), AttachDir)
 	}
-	dir := join(dirOf(note), AttachDir)
 	// Same bytes already stored under this name: reuse it (a re-paste adds no copy).
 	var rel string
 	exists := false
@@ -723,7 +737,7 @@ func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
 			rel = cand
 			break
 		}
-		if err == nil && got == want {
+		if !standalone && err == nil && got == want {
 			rel = cand
 			exists = true
 			break
@@ -734,7 +748,10 @@ func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
 	}
 	href := AttachDir + "/" + (&url.URL{Path: baseOf(rel)}).EscapedPath()
 	md := "[" + stem + ext + "](" + href + ")"
-	if imageExt[ext] {
+	if standalone {
+		href = "/file?path=" + url.QueryEscape(rel)
+		md = ""
+	} else if imageExt[ext] {
 		md = "!" + md
 	}
 	if c.DryRun {
@@ -867,4 +884,62 @@ func nonNilRenames[T any](s []T) []T {
 		return []T{}
 	}
 	return s
+}
+
+const voiceDir = "voice-notes"
+
+func (a *App) recordings(_ context.Context, _ sol.Call) (any, error) {
+	dir, err := a.abs(voiceDir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	files := []string{}
+	for _, e := range entries {
+		if e.Type().IsRegular() && audioType[strings.ToLower(filepath.Ext(e.Name()))] != "" {
+			files = append(files, e.Name())
+		}
+	}
+	return map[string]any{"files": files}, nil
+}
+
+func (a *App) renameRecording(_ context.Context, c sol.Call) (any, error) {
+	var in struct{ Name, Title string }
+	if err := c.Decode(&in); err != nil {
+		return nil, bad("invalid arguments")
+	}
+	ext := filepath.Ext(in.Name)
+	if audioType[strings.ToLower(ext)] == "" || filepath.Base(in.Name) != in.Name || strings.ContainsAny(in.Name, "/\\") || strings.TrimSpace(in.Title) == "" {
+		return nil, bad("invalid recording")
+	}
+	a.wmu.Lock()
+	defer a.wmu.Unlock()
+	from, err := a.abs(join(voiceDir, in.Name))
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(from)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, missing("recording")
+	}
+	name := sanitizeName(in.Title) + ext
+	to, err := a.abs(join(voiceDir, name))
+	if err != nil {
+		return nil, err
+	}
+	if from != to {
+		if _, err = os.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
+			return nil, clash("name already in use")
+		}
+		if c.DryRun {
+			return dry("rename recording", map[string]any{"name": name}), nil
+		}
+		if err = os.Rename(from, to); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"name": name}, nil
 }

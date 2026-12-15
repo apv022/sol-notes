@@ -545,3 +545,16 @@ test('playback: a recording with no stored duration gets its length found once',
   fixDuration(ok);
   assert.equal(ok.currentTime, 0, 'files with a length are left alone');
 });
+
+test('standalone Record uses a dated synced audio file without inserting Markdown', async () => {
+  const {rec,log} = setup();
+  assert.ok(await rec.record({standalone:true,path:'voice-notes'}));
+  rec.stop();
+  await tick();
+  const name = rec.view().name;
+  assert.ok(name.endsWith('.webm'));
+  assert.equal(await rec.save(), 'saved');
+  assert.deepEqual(log.calls[0], ['notes.recording',{name,blob:'sha256:'+'a'.repeat(64)}]);
+  assert.equal(rec.view().phase, 'idle');
+  assert.ok(micOff(log));
+});

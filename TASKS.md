@@ -125,3 +125,7 @@ for review before any code:
   is editable in the review panel and inserted under the audio link as a quote block on Attach.
 - Failure or cancel never touches the audio: the clip is attached as now and the text is dropped
   (or kept as typed). The audio stays the source of truth.
+
+## v0.3.0 verification on 6042dca plus standalone recording
+
+Voice Notes uses the existing microphone diagnostics and saves individual files in voice-notes/ with their actual audio extension. Blank titles use the local recording time. Rename keeps the extension. No Markdown or cloud service is required. make check passed, including TestStandaloneRecording, and 58 isolated browser tests passed with synthetic audio. Physical mic capture, paired playback after relaunch and optional local transcription remain open. No cloud fallback.

@@ -152,3 +152,11 @@
 .selbar { flex: none; display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) 0; box-shadow: 0 var(--hairline) 0 var(--separator); }
 .selbar .selcount { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .selbar button { flex: none; padding: 0 var(--space-3); min-height: var(--control-h); }
+
+.note-tabs { display: flex; gap: var(--space-1); }
+.note-tabs button { flex: 1; white-space: normal; }
+.note-tabs [aria-pressed=true] { color: var(--tint-text); background: var(--tint-subtle); }
+#side.show-voice > :is(#q, #filters, #list, #listfoot, #selbar), #side.show-voice :is(#new, #filt) { display: none; }
+#recordings { overflow: auto; min-height: 0; }
+#clips article { border-top: 1px solid var(--separator); padding-block: var(--space-3); overflow-wrap: anywhere; }
+#clips audio { display: block; width: 100%; margin-block: var(--space-2); }

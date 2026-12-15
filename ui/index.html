@@ -18,6 +18,15 @@
       <button id="theme" class="ghost" type="button" aria-label="Toggle theme"><sol-icon name="moon"></sol-icon></button>
       <button id="new" class="plain icon-btn" type="button" aria-label="New note" data-new><sol-icon name="edit"></sol-icon></button>
     </header>
+    <div class="note-tabs" role="group" aria-label="Library">
+      <button id="notes-tab" aria-pressed="true">Notes</button>
+      <button id="voice-tab" aria-pressed="false">Voice Notes</button>
+    </div>
+    <section id="recordings" aria-label="Voice Notes" hidden>
+      <button class="primary" id="record-clip">Record</button>
+      <section id="clip-review" class="vm" hidden></section>
+      <div id="clips"></div>
+    </section>
     <input id="q" type="search" placeholder="Search notes and #tags" aria-label="Search notes" autocomplete="off">
     <nav id="filters" class="chips" aria-label="Folders and tags" hidden></nav>
     <div id="selbar" class="selbar" role="toolbar" aria-label="Selected notes" hidden>

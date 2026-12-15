@@ -703,9 +703,48 @@ const voice = createRecorder({
   insert: insertLink,
   onChange: () => drawVoice(),
 });
+// The same recorder owns the microphone in both views. An unfinished memo
+// stays with its original destination when navigating between them.
+async function listClips() {
+  try {
+    const {files} = await call('notes.recordings', {});
+    render($('clips'), html`${files.length ? files.map((name) => html`<article>
+      <strong>${name.slice(0,name.lastIndexOf('.'))}</strong>
+      <audio controls preload="none" src="/file?path=${enc('voice-notes/' + name)}"></audio>
+      <button class="ghost" data-rename-clip="${name}">Rename</button></article>`)
+      : html`<p class="muted">Recordings are saved in Notes/voice-notes.</p>`}`);
+  } catch (e) { toast(e.message); }
+}
+function selectVoice(on) {
+  voice.leave();
+  $('side').classList.toggle('show-voice',on);
+  $('notes-tab').setAttribute('aria-pressed',String(!on));
+  $('voice-tab').setAttribute('aria-pressed',String(on));
+  $('recordings').hidden = !on;
+  if (on) listClips();
+}
+$('notes-tab').onclick = () => selectVoice(false);
+$('voice-tab').onclick = () => selectVoice(true);
+$('record-clip').onclick = async () => {
+  if (!await voice.record({standalone:true,path:'voice-notes'}) && voice.clip) toast('Save or discard the current recording first.');
+};
+$('clips').onclick = async (e) => {
+  const name = e.target.dataset.renameClip;
+  if (!name) return;
+  const title = prompt('Recording name', name.slice(0,name.lastIndexOf('.')))?.trim();
+  if (!title) return;
+  try { await call('notes.rename_recording',{name,title}); await listClips(); } catch (err) { toast(err.message); }
+};
 const titleOf = (p) => state.all.find((n) => n.path === p)?.title || stemOf(p);
 function drawVoice() {
   const v = voice.view();
+  const standalone = !!v.target?.standalone;
+  $('record-clip').hidden = standalone && v.phase !== 'idle';
+  $('clip-review').hidden = !standalone;
+  if (standalone) {
+    renderPanel($('clip-review'),v,{current:true,standalone:true});
+    return;
+  }
   renderPanel($('vm'), v, { current: !!(state.cur && v.target && state.cur.path === v.target.path), title: v.target ? titleOf(v.target.path) : '', canHere: !!state.cur });
 }
 /** A note renamed or moved here: a memo recorded in it follows it. */
@@ -717,7 +756,8 @@ function renamed(from, to) {
   drawVoice();
 }
 $('vm').addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // keep the caret
-$('vm').addEventListener('click', async (e) => {
+for (const panel of [$('vm'), $('clip-review')]) {
+panel.addEventListener('click', async (e) => {
   const act = e.target.closest('[data-v]')?.dataset.v;
   if (!act || act === 'savefile') return; // Save file is a download link
   const t = voice.view().target;
@@ -726,17 +766,18 @@ $('vm').addEventListener('click', async (e) => {
     case 'discard': voice.discard(); break;
     case 'dismiss': voice.dismiss(); break;
     case 'cancel': voice.cancelSave(); break;
-    case 'attach': if (await voice.save() === 'stored') toast('Attached; open its note to insert the link'); break;
+    case 'attach': if (t?.standalone) { if (await voice.save() === 'saved') await listClips(); break; } if (await voice.save() === 'stored') toast('Attached; open its note to insert the link'); break;
     case 'insert': voice.insertStored(); break;
     case 'open': if (t) location.hash = '#/n/' + enc(t.path); break;
     case 'here': if (state.cur) { voice.retarget({ path: state.cur.path }); await voice.save(); } break;
     case 'import': $('audiofile').click(); break;
   }
 });
-$('vm').addEventListener('input', (e) => { if (e.target.matches('[data-vtitle]')) voice.setTitle(e.target.value); });
-$('vm').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.matches('[data-vtitle]')) { e.preventDefault(); $('vm').querySelector('[data-v="attach"]')?.click(); }
+panel.addEventListener('input', (e) => { if (e.target.matches('[data-vtitle]')) voice.setTitle(e.target.value); });
+panel.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('[data-vtitle]')) { e.preventDefault(); panel.querySelector('[data-v="attach"]')?.click(); }
 });
+}
 $('audiofile').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
   e.target.value = '';

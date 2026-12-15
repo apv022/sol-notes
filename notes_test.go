@@ -821,3 +821,21 @@ func TestStampedNamesSameMinute(t *testing.T) {
 		t.Errorf("attach: %v %v", r1["path"], r2["path"])
 	}
 }
+
+func TestStandaloneRecording(t *testing.T) {
+	e := newEnv(t, seed)
+	args := map[string]any{"name": "Morning.ogg", "data": base64.StdEncoding.EncodeToString([]byte("audio"))}
+	for _, p := range []string{"voice-notes/Morning.ogg", "voice-notes/Morning-2.ogg"} {
+		if e.ok("notes.recording", args)["path"] != p || !e.exists(p) {
+			t.Fatal(p)
+		}
+	}
+	e.ok("notes.rename_recording", map[string]any{"name": "Morning.ogg", "title": "Walk"})
+	if !e.exists("voice-notes/Walk.ogg") || len(e.ok("notes.recordings", map[string]any{})["files"].([]any)) != 2 {
+		t.Fatal("missing files")
+	}
+	args["name"] = "bad.html"
+	if status, _ := e.do("notes.recording", args, false); status == 200 {
+		t.Fatal("accepted HTML")
+	}
+}

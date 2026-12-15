@@ -247,6 +247,13 @@ export function createRecorder(deps) {
       const file = typeof d.File === 'function' ? new d.File([c.blob], name, { type: c.blob.type || c.type }) : c.blob;
       const b = await d.putBlob(file);
       if (my !== saveSeq || clip !== c) return 'none';
+      if (c.target.standalone) {
+        await d.call('notes.recording', {name, blob:b.hash});
+        if (my !== saveSeq || clip !== c) return 'none';
+        dropClip();
+        set('idle');
+        return 'saved';
+      }
       const r = await d.call('notes.attach', { note: c.target.path, name, blob: b.hash });
       if (my !== saveSeq || clip !== c) return 'none';
       c.markdown = r.markdown;
@@ -368,7 +375,7 @@ export function renderPanel(el, v, ctx) {
       else if (v.phase === 'stored') {
         row.append(ctx.current ? btn('insert', 'Insert link', 'primary') : btn('open', 'Open note', 'primary'));
       } else if (v.url) {
-        if (v.orphan) { if (ctx.canHere) row.append(btn('here', 'Attach here', 'primary')); } else if (!v.canAttach) { /* unknown format: download or discard only */ } else if (ctx.current) row.append(btn('attach', v.phase === 'error' ? 'Try again' : 'Attach', 'primary'));
+        if (v.orphan) { if (ctx.canHere) row.append(btn('here', 'Attach here', 'primary')); } else if (!v.canAttach) { /* unknown format: download or discard only */ } else if (ctx.current) row.append(btn('attach', v.phase === 'error' ? 'Try again' : ctx.standalone ? 'Save recording' : 'Attach', 'primary'));
         else row.append(btn('open', 'Open note', 'primary'));
       }
       if (v.url && v.phase !== 'saving') {
@@ -378,7 +385,7 @@ export function renderPanel(el, v, ctx) {
         row.append(a);
       }
       if (v.phase !== 'saving') row.append(v.url ? btn('discard', v.phase === 'stored' ? 'Dismiss' : 'Discard', v.phase === 'stored' ? '' : 'danger') : btn('dismiss', 'Close'));
-      if (!v.url && v.phase === 'error') row.prepend(btn('import', 'Import audio file', 'primary'));
+      if (!ctx.standalone && !v.url && v.phase === 'error') row.prepend(btn('import', 'Import audio file', 'primary'));
       break;
     }
     case 'idle': // a message with no clip ("Nothing was recorded")
