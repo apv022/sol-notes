@@ -56,6 +56,7 @@ func (a *App) registerActions(act *sol.Actions) {
 	h("notes.recordings", a.recordings)
 	h("notes.recording", func(ctx context.Context, c sol.Call) (any, error) { return a.storeMedia(ctx, c, true) })
 	h("notes.rename_recording", a.renameRecording)
+	h("notes.delete_recording", a.deleteRecording)
 	h("notes.pin", a.actPin)
 	h("notes.tidy_names", a.actTidyNames)
 }
@@ -897,13 +898,58 @@ func (a *App) recordings(_ context.Context, _ sol.Call) (any, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	files := []string{}
+	type item struct {
+		Name  string `json:"name"`
+		Size  int64  `json:"size"`
+		Mtime int64  `json:"mtime"` // ms
+	}
+	files, items := []string{}, []item{}
 	for _, e := range entries {
 		if e.Type().IsRegular() && audioType[strings.ToLower(filepath.Ext(e.Name()))] != "" {
 			files = append(files, e.Name())
+			it := item{Name: e.Name()}
+			if info, err := e.Info(); err == nil {
+				it.Size, it.Mtime = info.Size(), info.ModTime().UnixMilli()
+			}
+			items = append(items, it)
 		}
 	}
-	return map[string]any{"files": files}, nil
+	// files (names only) stays for older callers; items adds size and modification time, newest first.
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Mtime > items[j].Mtime })
+	return map[string]any{"files": files, "items": items}, nil
+}
+
+// recordingPath checks a recording's file name (a plain name with an audio extension in
+// voice-notes/) and returns its absolute path.
+func (a *App) recordingPath(name string) (string, error) {
+	if audioType[strings.ToLower(filepath.Ext(name))] == "" || filepath.Base(name) != name || strings.ContainsAny(name, "/\\") {
+		return "", bad("invalid recording")
+	}
+	return a.abs(join(voiceDir, name))
+}
+
+func (a *App) deleteRecording(_ context.Context, c sol.Call) (any, error) {
+	var in struct{ Name string }
+	if err := c.Decode(&in); err != nil {
+		return nil, bad("invalid arguments")
+	}
+	full, err := a.recordingPath(in.Name)
+	if err != nil {
+		return nil, err
+	}
+	a.wmu.Lock()
+	defer a.wmu.Unlock()
+	info, err := os.Lstat(full)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, missing("recording")
+	}
+	if c.DryRun {
+		return dry("delete recording "+in.Name, map[string]any{"name": in.Name}), nil
+	}
+	if err := os.Remove(full); err != nil {
+		return nil, err
+	}
+	return map[string]any{"name": in.Name}, nil
 }
 
 func (a *App) renameRecording(_ context.Context, c sol.Call) (any, error) {

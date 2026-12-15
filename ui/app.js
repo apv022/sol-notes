@@ -6,7 +6,8 @@ import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
 import { bindSelect, revalidate, inOrder, settle } from '/select.js';
 import { mountTools, moreItems, NARROW_HEADER } from '/tools.js';
-import { createRecorder, renderPanel, enhanceAudio, fileName, stamp } from '/voice.js';
+import { createRecorder, renderPanel, enhanceAudio, fileName, stamp, fixDuration } from '/voice.js';
+import { createPlayer, renderList, mountSheet, titleOf as clipTitle } from '/memos.js';
 
 const $ = (id) => document.getElementById(id);
 const $app = $('app'), $list = $('list'), $q = $('q'), $ta = $('ta'), $hl = $('hl'), $prev = $('prev');
@@ -705,46 +706,138 @@ const voice = createRecorder({
 });
 // The same recorder owns the microphone in both views. An unfinished memo
 // stays with its original destination when navigating between them.
+// ---------- the Voice Notes tab (ui/memos.js): list, player, record sheet ----------
+const vstate = { on: false, items: [], open: null, player: null, lengths: new Map() };
+const LENS = 'notes-voice-lengths';
+try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem(LENS) || '{}'))) vstate.lengths.set(k, v); } catch { /* optional */ }
+const lenKey = (it) => `${it.name}|${it.size}|${it.mtime}`;
+const clipURL = (name) => '/file?path=' + encodeURIComponent('voice-notes/' + name);
+const lengthOf = (it) => vstate.lengths.get(lenKey(it));
+function keepLength(it, sec) {
+  if (!Number.isFinite(sec) || sec <= 0) return;
+  vstate.lengths.set(lenKey(it), sec);
+  try { localStorage.setItem(LENS, JSON.stringify(Object.fromEntries([...vstate.lengths].slice(-500)))); } catch { /* optional */ }
+  const d = $('clips').querySelector(`[data-name="${CSS.escape(it.name)}"] .memo-dur`);
+  if (d) drawClips();
+}
+/** Finds the lengths not known yet from each file's metadata, a few at a time. */
+let measuring = false;
+async function measure() {
+  if (measuring) return;
+  measuring = true;
+  try {
+    for (const it of vstate.items) {
+      if (!vstate.on || lengthOf(it) != null) continue;
+      const sec = await new Promise((res) => {
+        const au = new Audio();
+        au.preload = 'metadata';
+        const done = (v) => { clearTimeout(t); au.removeAttribute('src'); res(v); };
+        const t = setTimeout(() => done(NaN), 8000);
+        fixDuration(au);
+        au.addEventListener('durationchange', () => { if (Number.isFinite(au.duration) && au.duration > 0) done(au.duration); });
+        au.addEventListener('error', () => done(NaN));
+        au.src = clipURL(it.name);
+      });
+      keepLength(it, sec);
+    }
+  } finally { measuring = false; }
+}
+function drawClips() {
+  const lens = new Map(vstate.items.map((it) => [it.name, lengthOf(it)]));
+  const keep = vstate.player;
+  renderList($('clips'), vstate.items, { open: vstate.open, lengths: lens });
+  placePlayer(keep);
+}
+/** The open recording's player: in its row on a phone, in the main pane on a wide screen. */
+function placePlayer(keep) {
+  const it = vstate.items.find((x) => x.name === vstate.open);
+  const wide = vstate.on && !phoneQ.matches;
+  $('voicepane').hidden = !wide;
+  $app.classList.toggle('voice', vstate.on);
+  if (!it) {
+    vstate.player?.destroy(); vstate.player = null;
+    if (wide) {
+      const e = document.createElement('div'); e.className = 'empty';
+      const h = document.createElement('h3'); h.textContent = vstate.items.length ? 'No recording selected' : 'No recordings yet';
+      const p = document.createElement('p'); p.textContent = vstate.items.length ? 'Pick a recording to play it.' : 'Tap the red button to record.';
+      e.append(h, p); $('voicepane').replaceChildren(e);
+    }
+    return;
+  }
+  let pl = keep && keep.name === it.name && keep.wide === wide ? keep : null;
+  if (!pl) {
+    vstate.player?.destroy();
+    pl = createPlayer(document, {
+      src: clipURL(it.name), title: clipTitle(it.name), when: it.mtime, heading: wide,
+      onDuration: (sec) => keepLength(it, sec),
+      actions: { rename: () => renameClip(it.name), del: () => deleteClip(it.name), save: it.name },
+    });
+    pl.name = it.name; pl.wide = wide;
+    vstate.player = pl;
+  }
+  if (wide) { if (pl.el.parentNode !== $('voicepane')) $('voicepane').replaceChildren(pl.el); } else $('clips').querySelector('.memo.open .memo-slot')?.append(pl.el);
+}
 async function listClips() {
   try {
-    const {files} = await call('notes.recordings', {});
-    render($('clips'), html`${files.length ? files.map((name) => html`<article>
-      <strong>${name.slice(0,name.lastIndexOf('.'))}</strong>
-      <audio controls preload="none" src="/file?path=${enc('voice-notes/' + name)}"></audio>
-      <button class="ghost" data-rename-clip="${name}">Rename</button></article>`)
-      : html`<p class="muted">Recordings are saved in Notes/voice-notes.</p>`}`);
+    const r = await call('notes.recordings', {});
+    vstate.items = r.items || (r.files || []).map((name) => ({ name, size: 0, mtime: 0 }));
+    if (vstate.open && !vstate.items.some((x) => x.name === vstate.open)) vstate.open = null;
+    if (!vstate.open && !phoneQ.matches && vstate.items.length) vstate.open = vstate.items[0].name;
+    drawClips();
+    measure();
   } catch (e) { toast(e.message); }
 }
 function selectVoice(on) {
   voice.leave();
+  vstate.on = on;
   $('side').classList.toggle('show-voice',on);
   $('notes-tab').setAttribute('aria-pressed',String(!on));
   $('voice-tab').setAttribute('aria-pressed',String(on));
   $('recordings').hidden = !on;
-  if (on) listClips();
+  if (!on) { vstate.player?.pause(); $app.classList.remove('voice'); $('voicepane').hidden = true; }
+  if (on) { drawVoice(); listClips(); }
 }
+phoneQ.addEventListener?.('change', () => { if (vstate.on) drawClips(); });
 $('notes-tab').onclick = () => selectVoice(false);
 $('voice-tab').onclick = () => selectVoice(true);
-$('record-clip').onclick = async () => {
+$('clips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-memo]');
+  if (!b) return;
+  const name = b.dataset.memo;
+  if (vstate.open === name && phoneQ.matches) vstate.open = null; else vstate.open = name;
+  drawClips();
+  if (vstate.open && !phoneQ.matches) vstate.player?.el.querySelector('.play-btn')?.focus();
+});
+async function renameClip(name) {
+  const title = await ask({ title: 'Rename recording', label: 'Name', value: clipTitle(name), ok: 'Rename' });
+  if (!title || title === clipTitle(name)) return;
+  try {
+    const r = await call('notes.rename_recording', { name, title });
+    if (vstate.open === name) vstate.open = r.name;
+    vstate.player?.destroy(); vstate.player = null;
+    await listClips();
+  } catch (err) { toast(err.message, { kind: 'error' }); }
+}
+async function deleteClip(name) {
+  if (!await confirmBox('Delete recording?', `“${clipTitle(name)}” will be deleted from all your devices.`, 'Delete')) return;
+  try {
+    await call('notes.delete_recording', { name });
+    if (vstate.open === name) { vstate.open = null; vstate.player?.destroy(); vstate.player = null; }
+    await listClips();
+  } catch (err) { toast(err.message, { kind: 'error' }); }
+}
+const drawSheet = mountSheet($('clip-review'), { stream: () => voice.stream, stampOf: (ms) => stamp(new Date(ms)) });
+async function recordClip() {
+  vstate.player?.pause();
   if (!await voice.record({standalone:true,path:'voice-notes'}) && voice.clip) toast('Save or discard the current recording first.');
-};
-$('clips').onclick = async (e) => {
-  const name = e.target.dataset.renameClip;
-  if (!name) return;
-  const title = prompt('Recording name', name.slice(0,name.lastIndexOf('.')))?.trim();
-  if (!title) return;
-  try { await call('notes.rename_recording',{name,title}); await listClips(); } catch (err) { toast(err.message); }
-};
+}
 const titleOf = (p) => state.all.find((n) => n.path === p)?.title || stemOf(p);
 function drawVoice() {
   const v = voice.view();
   const standalone = !!v.target?.standalone;
-  $('record-clip').hidden = standalone && v.phase !== 'idle';
-  $('clip-review').hidden = !standalone;
-  if (standalone) {
-    renderPanel($('clip-review'),v,{current:true,standalone:true});
-    return;
-  }
+  // The Voice Notes sheet shows the standalone recorder; at rest it is the record button.
+  drawSheet(standalone ? v : { phase: 'idle', message: '' });
+  if (standalone) return;
   renderPanel($('vm'), v, { current: !!(state.cur && v.target && state.cur.path === v.target.path), title: v.target ? titleOf(v.target.path) : '', canHere: !!state.cur });
 }
 /** A note renamed or moved here: a memo recorded in it follows it. */
@@ -762,11 +855,12 @@ panel.addEventListener('click', async (e) => {
   if (!act || act === 'savefile') return; // Save file is a download link
   const t = voice.view().target;
   switch (act) {
+    case 'record': recordClip(); break;
     case 'stop': voice.stop(); break;
     case 'discard': voice.discard(); break;
     case 'dismiss': voice.dismiss(); break;
     case 'cancel': voice.cancelSave(); break;
-    case 'attach': if (t?.standalone) { if (await voice.save() === 'saved') await listClips(); break; } if (await voice.save() === 'stored') toast('Attached; open its note to insert the link'); break;
+    case 'attach': if (t?.standalone) { if (await voice.save() === 'saved') { vstate.open = null; await listClips(); if (vstate.items[0]) { vstate.open = vstate.items[0].name; drawClips(); } } break; } if (await voice.save() === 'stored') toast('Attached; open its note to insert the link'); break;
     case 'insert': voice.insertStored(); break;
     case 'open': if (t) location.hash = '#/n/' + enc(t.path); break;
     case 'here': if (state.cur) { voice.retarget({ path: state.cur.path }); await voice.save(); } break;

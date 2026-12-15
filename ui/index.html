@@ -23,9 +23,8 @@
       <button id="voice-tab" aria-pressed="false">Voice Notes</button>
     </div>
     <section id="recordings" aria-label="Voice Notes" hidden>
-      <button class="primary" id="record-clip">Record</button>
-      <section id="clip-review" class="vm" hidden></section>
-      <div id="clips"></div>
+      <div id="clips" class="memos"></div>
+      <section id="clip-review" class="sheet" aria-label="Recorder"></section>
     </section>
     <input id="q" type="search" placeholder="Search notes and #tags" aria-label="Search notes" autocomplete="off">
     <nav id="filters" class="chips" aria-label="Folders and tags" hidden></nav>
@@ -39,6 +38,7 @@
     <footer id="listfoot"><span id="count" class="muted"></span><button class="plain icon-btn" type="button" aria-label="New note" data-new><sol-icon name="edit"></sol-icon></button></footer>
   </aside>
   <main id="editorpane" aria-label="Note">
+    <section id="voicepane" class="voicepane" aria-label="Recording" hidden></section>
     <div id="empty" class="empty"><sol-icon name="file"></sol-icon><h3>No note open</h3><p>Pick a note, or tap + to write a new one.</p></div>
     <div id="ed" hidden>
       <header class="toolbar ed-head">

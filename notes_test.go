@@ -838,4 +838,23 @@ func TestStandaloneRecording(t *testing.T) {
 	if status, _ := e.do("notes.recording", args, false); status == 200 {
 		t.Fatal("accepted HTML")
 	}
+	items := e.ok("notes.recordings", map[string]any{})["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("items: %v", items)
+	}
+	for _, it := range items {
+		m := it.(map[string]any)
+		if m["size"].(float64) <= 0 || m["mtime"].(float64) <= 0 {
+			t.Fatalf("item without size or time: %v", m)
+		}
+	}
+	for _, name := range []string{"../Inbox.md", "x/Walk.ogg", "Walk.md", "Gone.ogg"} {
+		if status, _ := e.do("notes.delete_recording", map[string]any{"name": name}, false); status == 200 {
+			t.Fatalf("deleted %q", name)
+		}
+	}
+	e.ok("notes.delete_recording", map[string]any{"name": "Walk.ogg"})
+	if e.exists("voice-notes/Walk.ogg") || !e.exists("voice-notes/Morning-2.ogg") {
+		t.Fatal("delete removed the wrong file")
+	}
 }

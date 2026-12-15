@@ -20,6 +20,10 @@ devices and merges or conflicts concurrent edits; Notes never syncs anything its
   Attach (or Discard). The clip goes up as a blob and through `notes.attach` under its real type
   (`.webm`, `.ogg` or `.m4a`) as a plain relative link, and the preview plays local audio links
   with native controls. Where recording isn't possible, an audio file can be imported instead.
+- Voice Notes tab (`ui/memos.js`): recordings in `voice-notes/`, newest first, with name, day and
+  length; a big round Record button with a live waveform while recording; a player with a
+  waveform you can tap or drag to seek, back/forward 15 s, Rename and Delete (`notes.delete_recording`).
+  Phones open the player in the row, wide screens in the main pane.
 - Pins are per device (in app data), so they do not touch the files.
 - The Markdown renderer (`ui/md.js`) escapes all raw HTML; entities like `&copy;` are shown as typed.
 

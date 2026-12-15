@@ -103,6 +103,22 @@ Known limits: a note moved to another folder while its memo uploads keeps the fi
 folder's attachments (the link would then point there); a recorder that reports a format Notes
 can't name keeps the clip for Save file only.
 
+## Voice Notes look like a voice memo app: phone check pending
+
+Done 2026-12-15 (headless Chromium on the cloud machine, fake microphone; no device): the Voice
+Notes tab is a list of recordings (name, Today/Yesterday/weekday/date, length) with one big round
+red Record button docked at the bottom. Recording opens a sheet with the clock to tenths, a live
+waveform from the recorder's own stream (no second getUserMedia) and a square Stop; after Stop the
+clip can be played, named, saved or discarded. The player decodes the file for a waveform
+scrubber (tap, drag, arrows/Page/Home/End) and its true length (fixes WebM with no duration),
+with back/forward 15 s, Rename (dialog, not prompt()) and Delete (confirm, new
+notes.delete_recording, destructive, approval agents). notes.recordings also returns items with
+size and mtime, newest first; files is unchanged. Phones expand the open row; wide screens show it
+large in the main pane. In-note memos (Aa > Record) are unchanged.
+
+- [ ] On the APK at 320 and 360 px: Record > Stop > Save, the live waveform moves, the player
+  scrubs by drag without scrolling the list, Delete asks first, dark mode.
+
 ## v0.3.0 sweep · dedicated Voice Notes tab
 
 - [ ] Add a **Voice Notes** tab next to **Notes**. Put a one-tap Record action on the tab; no note to open and no Aa menu. Keep inline audio attachments as a separate workflow.

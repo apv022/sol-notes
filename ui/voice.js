@@ -304,7 +304,8 @@ export function createRecorder(deps) {
   /** Clears a message that has no clip behind it (a start failure, "nothing recorded"). */
   function dismiss() { if (!clip && (phase === 'error' || phase === 'idle')) { target = null; set('idle'); } }
 
-  return { record, stop, take, setTitle, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; } };
+  // stream: the live microphone stream while recording (for a level meter), else null.
+  return { record, stop, take, setTitle, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; }, get stream() { return phase === 'recording' ? stream : null; } };
 }
 
 // ---------------------------------------------------------------- the panel
