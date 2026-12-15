@@ -103,6 +103,13 @@ Known limits: a note moved to another folder while its memo uploads keeps the fi
 folder's attachments (the link would then point there); a recorder that reports a format Notes
 can't name keeps the clip for Save file only.
 
+## Notes · dedicated Voice Notes tab
+
+- [ ] Add a **Voice Notes** tab next to **Notes**. Put a one-tap Record action on the tab; no note to open and no Aa menu. Keep inline audio attachments as a separate workflow.
+- [ ] Store recordings as user-owned files in the synced Notes folder under `voice-notes/`. Each recording is a standalone entry with playback and optional naming (creation date and time when blank; rename later). Target MP3 output; if the recorder produces another codec, encode locally or keep the actual format and matching extension. Never make the user create a Markdown note to save a recording.
+- [ ] Offer optional on-device Whisper-style transcription for saved recordings, building on the local transcription task below. No audio goes to a cloud speech API. Unavailable, failed, or canceled transcription must not block recording, saving, or playback.
+- [ ] Verify one-tap record, playback after relaunch, and sync/playback on a paired device, including a physical Android device. Keep the existing Android microphone issue open until verified there.
+
 ## Notes · local transcription (follow-up, not started)
 
 APV wants on-device recognition only: no cloud speech APIs, no model bundled in this repo. Codex
