@@ -5,6 +5,12 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Voice Notes polish: Android recording, playback and quality
+
+- [ ] **Keep a recording alive until Stop.** On Android, after an explicit Record tap, keep the take running when the screen locks, the app goes to the background, or the Notes UI closes normally. Have the Sol Android shell own capture independently of the WebView as needed, with a persistent recording notification, a Stop action, and elapsed time restored when Notes reopens. Save incrementally to disk and recover an interrupted take; distinguish normal backgrounding from force-stop, reboot and revoked mic access. Do not restart capture silently. Test a 20-minute and a 60-minute locked-screen take on a physical phone, then stop, reopen, play, seek and save/sync. Check file size limits and avoid buffering the entire take in memory.
+- [ ] **Fix skip backward/forward (15 seconds)** in both the unsaved review player and the saved Voice Notes player. Reproduce on Android and check while paused, playing, near either end, on repeated taps and before duration is known. Clamp to the actual duration; waveform, playhead and timestamps must agree. Test on desktop as well.
+- [ ] **Recording quality: exactly two options, 128 kbps (default) and 256 kbps (maximum).** Keep Opus where supported. Persist the setting for new recordings and leave existing takes unchanged. Today the Web UI supplies a MIME type to MediaRecorder but no explicit audio bitrate. Show the target honestly and report unsupported settings if the device cannot honor them. Verify measured average bitrate from saved samples (Opus may be variable), quality on humming/voice, and hour-long file sizes at both targets.
+
 ## Physical beta 8 Notes sync smoke
 
 APV confirmed Notes synced in both directions between phone and laptop on Dec 13. This does
