@@ -424,7 +424,11 @@ export function createRecorder(deps) {
       }
       if (my !== saveSeq || clip !== c) return 'none';
       if (c.target.standalone) {
-        await d.call('notes.recording', { name, blob: hash });
+        // The previous request may have committed before its reply was lost.
+        const args = { name, blob: hash };
+        if (c.attemptedName === name) args.retry = true;
+        c.attemptedName = name;
+        await d.call('notes.recording', args);
         if (my !== saveSeq || clip !== c) return 'none';
         if (c.native) nat.accept(c.native); // saved: the phone's copy can go
         dropClip();

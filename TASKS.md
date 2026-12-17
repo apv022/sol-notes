@@ -50,6 +50,25 @@ file passes its byte size to the player's decode limit.
   lock, service recovery or paired sync was exercised. Sol must pin the tested app revision
   and verify the notification and recovery on Android.
 
+Relay and retry follow-up on f9b6f29. A short blob ending at clean EOF previously became a
+truncated recording. Notes now verifies its SHA-256 before rename. The recorder marks repeated
+same-name saves of the current take with the optional notes.recording retry flag. They reuse a
+matching file after a lost reply, while independent saves keep their numbered names.
+
+- make check, 24 Go tests and 71 Chromium checks excluding the Android fixture suite.
+  In Chromium with two paired memsol people and separate Notes roots, a 20-minute synthetic
+  mono Ogg (256 kbps target, 38,613,206 bytes) entered through voice.js take/save. The test
+  dropped the first successful reply, released the blob, retried and reuploaded once. The peer
+  could not fetch while the host was offline. After reconnect the test relayed the shared
+  blob with notes.recording, disconnected and released the host blob again, reopened the peer
+  and played from 10:00 with +15 s. One matching file per root. This exercises SDK blob
+  sharing and local retention. The Files transport and physical Android lifecycle remain open.
+- [ ] Sol review should record the exact Notes pin, APK and desktop builds, Android version and
+  hardware. With a synthetic source, disconnect the paired laptop before Save, reconnect for
+  Files sync, compare file count, byte length and SHA-256 on both ends, then take the phone
+  offline and relaunch the laptop to seek and replay. Expect one complete recording, no
+  duplicate or partial file. Repeat after interrupted capture using the checks below.
+
 - [ ] On a Pixel with the new APK: Record, lock for 20 min, Stop from the notification with
   Notes in the background, reopen, play beginning/middle/end, ±15 s while paused and playing and
   near both ends, seek, Save, check it syncs to the laptop. Repeat for 60 min at High; note file

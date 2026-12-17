@@ -652,10 +652,11 @@ func (a *App) actAttach(ctx context.Context, c sol.Call) (any, error) {
 
 func (a *App) storeMedia(ctx context.Context, c sol.Call, standalone bool) (any, error) {
 	var in struct {
-		Note string `json:"note"`
-		Name string `json:"name"`
-		Data string `json:"data"`
-		Blob string `json:"blob"`
+		Note  string `json:"note"`
+		Name  string `json:"name"`
+		Data  string `json:"data"`
+		Blob  string `json:"blob"`
+		Retry bool   `json:"retry"`
 	}
 	if err := c.Decode(&in); err != nil {
 		return nil, bad("%v", err)
@@ -738,7 +739,8 @@ func (a *App) storeMedia(ctx context.Context, c sol.Call, standalone bool) (any,
 			rel = cand
 			break
 		}
-		if !standalone && err == nil && got == want {
+		// Only a retry can reuse a standalone take. Separate saves still get distinct names.
+		if (!standalone || in.Retry) && err == nil && got == want {
 			rel = cand
 			exists = true
 			break
@@ -766,7 +768,7 @@ func (a *App) storeMedia(ctx context.Context, c sol.Call, standalone bool) (any,
 				return nil, err
 			}
 			defer rc.Close()
-			if err := writeAtomicFrom(full, rc); err != nil {
+			if err := writeAtomicFrom(full, rc, want); err != nil {
 				return nil, err
 			}
 		} else if err := writeAtomic(full, data); err != nil {

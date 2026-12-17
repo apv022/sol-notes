@@ -3,6 +3,8 @@ package notes
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,11 +34,13 @@ func ignorePath(rel string) bool {
 
 // writeAtomic replaces the file at full: a temp file in the same folder, then a rename. The temp
 // name starts with ".#", which Files ignores, so a half-written note is never synced.
-func writeAtomic(full string, data []byte) error { return writeAtomicFrom(full, bytes.NewReader(data)) }
+func writeAtomic(full string, data []byte) error {
+	return writeAtomicFrom(full, bytes.NewReader(data), "")
+}
 
 // writeAtomicFrom streams r into a temp file next to full and renames it into place, so a big
 // attachment is never held in memory and a failed copy leaves nothing behind.
-func writeAtomicFrom(full string, r io.Reader) error {
+func writeAtomicFrom(full string, r io.Reader, want string) error {
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return err
 	}
@@ -52,8 +56,17 @@ func writeAtomicFrom(full string, r io.Reader) error {
 			_ = os.Remove(tmp)
 		}
 	}()
-	if _, err := io.Copy(f, r); err != nil {
+	// A clean EOF can still be a truncated blob. Verify before the rename.
+	var dst io.Writer = f
+	sum := sha256.New()
+	if want != "" {
+		dst = io.MultiWriter(f, sum)
+	}
+	if _, err := io.Copy(dst, r); err != nil {
 		return err
+	}
+	if want != "" && "sha256:"+hex.EncodeToString(sum.Sum(nil)) != want {
+		return errors.New("downloaded file does not match its blob hash")
 	}
 	if err := f.Sync(); err != nil {
 		return err

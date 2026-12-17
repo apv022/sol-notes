@@ -570,3 +570,24 @@ test('standalone Record uses a dated synced audio file without inserting Markdow
   assert.equal(rec.view().phase, 'idle');
   assert.ok(micOff(log));
 });
+
+test('standalone retry after lost reply and expiry reuploads once with the same name', async () => {
+  const attempts = [];
+  const { rec, log } = setup({ call: async (action, args) => {
+    assert.equal(action, 'notes.recording');
+    attempts.push(args);
+    if (attempts.length === 1) throw new Error('connection lost');
+    if (attempts.length === 2) throw Object.assign(new Error('no such blob'), { code: 'not_found' });
+  } });
+  await rec.record({ standalone: true, path: 'voice-notes' });
+  rec.stop();
+  await tick();
+  rec.setTitle('Long');
+  assert.equal(await rec.save(), 'failed');
+  assert.equal(await rec.save(), 'failed');
+  assert.equal(log.puts.length, 1);
+  assert.equal(await rec.save(), 'saved');
+  assert.equal(log.puts.length, 2);
+  const first = { name: 'Long.webm', blob: 'sha256:' + 'a'.repeat(64) };
+  assert.deepEqual(attempts, [first, { ...first, retry: true }, { ...first, retry: true }]);
+});
