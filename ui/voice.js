@@ -396,9 +396,12 @@ export function createRecorder(deps) {
         if (!c.hash) { c.uploadError = ''; await fetchClip(c); }
         if (!c.hash) throw new Error(MSG.upload + (c.uploadError || 'unknown error'));
         hash = c.hash;
+      } else if (c.uploadedHash) {
+        hash = c.uploadedHash;
       } else {
         const file = typeof d.File === 'function' ? new d.File([c.blob], name, { type: c.blob.type || c.type }) : c.blob;
         hash = (await d.putBlob(file)).hash;
+        c.uploadedHash = hash; // A failed attach must not upload the same long recording again.
       }
       if (my !== saveSeq || clip !== c) return 'none';
       if (c.target.standalone) {
@@ -415,6 +418,7 @@ export function createRecorder(deps) {
       c.markdown = r.markdown;
     } catch (e) {
       if (my !== saveSeq || clip !== c) return 'none';
+      if (!c.native && e?.code === 'not_found' && !/note/i.test(e?.message || '')) c.uploadedHash = '';
       set('error', e?.code === 'not_found' && /note/i.test(e?.message || '') ? MSG.gone : (c.target.standalone ? 'Could not save the recording: ' : 'Could not attach the memo: ') + (e?.message || e) + '. It is kept here; try again.');
       return 'failed';
     }

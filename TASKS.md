@@ -191,3 +191,5 @@ Owner pushes to main that touch imported Go sources, module metadata, app.json o
 - Firefox release check: synthetic waveform taps now record the pointer-capture request
   without asking Firefox to capture a nonexistent hardware pointer. All 85 browser
   tests and make check passed. Only the test fixture changed.
+
+- Browser voice memo retry: reuse the uploaded blob after an attachment failure; if the blob is missing, upload it again. make check and 86 Firefox checks passed; physical Pixel recording remains open.

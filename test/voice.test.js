@@ -374,6 +374,18 @@ test('a failed notes.attach keeps the clip too', async () => {
   assert.equal(await s.rec.save(), 'failed');
   assert.equal(s.rec.view().orphan, false);
   assert.equal(await s.rec.save(), 'inserted');
+  assert.equal(s.log.puts.length, 1, 'retry reuses the uploaded recording');
+});
+
+test('retry uploads again if the stored recording disappeared', async () => {
+  let fails = 1;
+  const s = await recorded({ call: async () => {
+    if (fails-- > 0) throw Object.assign(new Error('blob missing'), { code: 'not_found' });
+    return { markdown: '[x.webm](attachments/x.webm)' };
+  } });
+  assert.equal(await s.rec.save(), 'failed');
+  assert.equal(await s.rec.save(), 'inserted');
+  assert.equal(s.log.puts.length, 2);
 });
 
 test('a big clip goes up as a blob, never inline', async () => {
