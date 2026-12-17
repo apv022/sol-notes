@@ -119,8 +119,12 @@ test('memos player: tapping the waveform seeks there; rename and delete call bac
   box.append(p.el);
   await tick(); await frame();
   const wave = p.el.querySelector('.wave'), r = wave.getBoundingClientRect();
+  // Synthetic events have no active hardware pointer for Firefox to capture.
+  let captured;
+  wave.setPointerCapture = id => { captured = id; };
   wave.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width / 4, clientY: r.top + 5, bubbles: true, pointerId: 1 }));
   wave.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+  assert.equal(captured, 1);
   assert.ok(Math.abs(p.audio.currentTime - 25) < 1.5, 'quarter of the way: ' + p.audio.currentTime);
   p.el.querySelector('[data-p="rename"]').click();
   p.el.querySelector('[data-p="delete"]').click();

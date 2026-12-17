@@ -188,3 +188,6 @@ Sol v0.3.0 db3a095 includes 1fa64ca. Local browser suite passed. Bundled updates
 ## Signed Latest bundle checks
 
 Owner pushes to main that touch imported Go sources, module metadata, app.json or ui/ must pass make check before notifying Sol. Manual runs only test the app. Local make check and actionlint passed. Add SOL_DISPATCH_TOKEN to this repo’s Actions secrets for live bundle-changed dispatch (apv022 identity, Contents write on apv022/sol only). Verify the next product push updates Sol’s pin.
+- Firefox release check: synthetic waveform taps now record the pointer-capture request
+  without asking Firefox to capture a nonexistent hardware pointer. All 85 browser
+  tests and make check passed. Only the test fixture changed.
