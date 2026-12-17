@@ -20,6 +20,10 @@ devices and merges or conflicts concurrent edits; Notes never syncs anything its
   Attach (or Discard). The clip goes up as a blob and through `notes.attach` under its real type
   (`.webm`, `.ogg` or `.m4a`) as a plain relative link, and the preview plays local audio links
   with native controls. Where recording isn't possible, an audio file can be imported instead.
+- In the Sol Android app, recording is done by the app itself (`ui/native-rec.js`, the shell's
+  microphone foreground service): it keeps going with the screen off, in other apps or with Notes
+  closed, until Stop in Notes or on the notification, and Notes picks the take up again when it
+  reopens. Two quality targets: 128 kbps (default) and 256 kbps.
 - Voice Notes tab (`ui/memos.js`): recordings in `voice-notes/`, newest first, with name, day and
   length; a big round Record button with a live waveform while recording; a player with a
   waveform you can tap or drag to seek, back/forward 15 s, Rename and Delete (`notes.delete_recording`).

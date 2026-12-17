@@ -5,11 +5,42 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
-## Voice Notes polish: Android recording, playback and quality
+## Voice Notes: Android background recording, skip and quality: phone check pending
 
-- [ ] **Keep a recording alive until Stop.** On Android, after an explicit Record tap, keep the take running when the screen locks, the app goes to the background, or the Notes UI closes normally. Have the Sol Android shell own capture independently of the WebView as needed, with a persistent recording notification, a Stop action, and elapsed time restored when Notes reopens. Save incrementally to disk and recover an interrupted take; distinguish normal backgrounding from force-stop, reboot and revoked mic access. Do not restart capture silently. Test a 20-minute and a 60-minute locked-screen take on a physical phone, then stop, reopen, play, seek and save/sync. Check file size limits and avoid buffering the entire take in memory. If reliable background capture is blocked, offer a clearly labeled keep-screen-awake fallback only during active capture. Release it on Stop, Discard or error, and explain that locking the screen or leaving Notes may still interrupt recording. Keep native background capture as the priority.
-- [ ] **Fix skip backward/forward (15 seconds)** in both the unsaved review player and the saved Voice Notes player. Reproduce on Android and check while paused, playing, near either end, on repeated taps and before duration is known. Clamp to the actual duration; waveform, playhead and timestamps must agree. Test on desktop as well.
-- [ ] **Recording quality: exactly two options, 128 kbps (default) and 256 kbps (maximum).** Keep Opus where supported. Persist the setting for new recordings and leave existing takes unchanged. Today the Web UI supplies a MIME type to MediaRecorder but no explicit audio bitrate. Show the target honestly and report unsupported settings if the device cannot honor them. Verify measured average bitrate from saved samples (Opus may be variable), quality on humming/voice, and hour-long file sizes at both targets.
+Done in code (Dec 17), no physical phone run yet. In the Sol Android app, Record hands capture to
+the shell's microphone foreground service (apv022/sol `NotesRecorder`, bridge `SolAndroid.rec*`,
+ui/native-rec.js): the take keeps going with the screen locked, in other apps and with Notes
+closed, until Stop in Notes or on the notification. It is written to the phone's no-backup
+storage as it is captured (Ogg Opus 48 kHz mono on Android 10+, AAC ADTS on 8–9, synced every
+5 s), never buffered in page memory. Reopening Notes calls `voice.resume()`: a running take comes
+back with its real elapsed time, a finished or cut-off one comes back for review. Stop uploads the
+file once into the blob store (streamed by the shell) for review; Save calls the same
+`notes.recording` / `notes.attach`, then `recAccept` deletes the phone copy. A take cut off by a
+force-stop, reboot, revoked microphone or crash is repaired to its last whole page and offered
+with the reason; Android muting the microphone (a call) is recorded as gaps and named in review.
+The mic is never restarted by itself (START_NOT_STICKY). Desktop and browsers keep MediaRecorder,
+with a labeled keep-screen-awake fallback held only while recording (released on Stop, Discard,
+error; never used with the Android recorder). Skip: seeks no longer pin to 0 while the length is
+unknown (fresh WebM clips and undecoded files); the player probes Chromium WebM for its length,
+takes known length and bars from the Android take, and never decodes files over 24 MB (a 60-min
+take used to be decoded whole). Quality: exactly two targets, Standard 128 kbps (default) and
+High 256 kbps, picked under the record button and stored per device for new takes; review shows
+target and measured kbps. Existing takes are untouched.
+
+Checks: `make check` pass; `make browser-test` 85/85 in headless Chromium (13 native recorder
+tests with a fake shell, 3 skip/decode/sheet tests, the rest unchanged). Chromium MediaRecorder
+measured 129 kbps at 128k and 256 kbps at 256k (10 s synthetic tone and noise). Synthetic Ogg
+scans in Sol's Android tests: 20 min 19.4 MB / 38.6 MB, 60 min 58.1 MB / 115.8 MB at 128 / 256.
+
+- [ ] On a Pixel with the new APK: Record, lock for 20 min, Stop from the notification with
+  Notes in the background, reopen, play beginning/middle/end, ±15 s while paused and playing and
+  near both ends, seek, Save, check it syncs to the laptop. Repeat for 60 min at High; note file
+  size, measured kbps on the review line, and any audio gaps.
+- [ ] Mid-take: switch apps and come back (clock continues), close Notes and reopen (same take),
+  take a phone call (gap named in review), revoke the microphone in Settings (take offered with
+  the reason), force-stop Sol (take recovered on next open, not restarted), Discard from Notes.
+- [ ] Notifications denied on Android 13+: recording still works, only the notification is
+  hidden. Repeated Start/Stop taps start one take.
 
 ## Physical beta 8 Notes sync smoke
 

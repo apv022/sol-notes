@@ -8,6 +8,8 @@
 //
 // No DOM work at import time, so test/memos.test.js drives the helpers and builders directly.
 
+import { recordingNote, qualityText, QUALITY } from './voice.js';
+
 /** Seconds the skip buttons move. */
 export const SKIP = 15;
 
@@ -80,6 +82,25 @@ export function resample(values, n) {
 /** How finely a recording is decoded; drawn bars are fitted from this to the width. */
 export const RAW_BARS = 480;
 
+/**
+ * Files larger than this are not decoded for their waveform: decodeAudioData holds the whole take
+ * as PCM (an hour of 48 kHz audio is about 700 MB), which can crash a phone's WebView. They get
+ * the even line (or the bars the Android recorder kept) and still play and seek normally.
+ */
+export const DECODE_MAX = 24e6;
+
+/**
+ * Where a seek to sec lands: within [0, duration] when the length is known, else within what the
+ * browser says is seekable, else only not before the start (the browser clamps the end itself).
+ * A length not known yet must not pin every seek to 0 (the old ±15 s bug on fresh WebM clips).
+ */
+export function seekTarget(sec, duration, seekableEnd) {
+  const t = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  if (Number.isFinite(duration) && duration > 0) return Math.min(duration, t);
+  if (Number.isFinite(seekableEnd) && seekableEnd > 0) return Math.min(seekableEnd, t);
+  return t;
+}
+
 /** Bars for a clip whose audio can't be decoded: a quiet, even line, so the scrubber still works. */
 export const flatPeaks = (n) => new Array(n).fill(0.08);
 
@@ -136,7 +157,7 @@ export async function decodePeaks(url, n, AC = globalThis.AudioContext || global
  * recorder's own stream (no second getUserMedia) and lets go of it in stop(); the recorder stops
  * the tracks. Returns {stop}.
  */
-export function liveWave(canvas, stream, AC = globalThis.AudioContext || globalThis.webkitAudioContext) {
+export function liveWave(canvas, stream, AC = globalThis.AudioContext || globalThis.webkitAudioContext, levelOf = null) {
   const win = canvas.ownerDocument.defaultView;
   let ctx = null, src = null, an = null, raf = 0, stopped = false, last = 0;
   const hist = [];
@@ -155,7 +176,7 @@ export function liveWave(canvas, stream, AC = globalThis.AudioContext || globalT
     if (t - last < 50) return; // 20 bars a second
     last = t;
     let level = 0;
-    if (an) { an.getFloatTimeDomainData(data); let sum = 0; for (const v of data) sum += v * v; level = Math.min(1, Math.sqrt(sum / data.length) * 4); }
+    if (an) { an.getFloatTimeDomainData(data); let sum = 0; for (const v of data) sum += v * v; level = Math.min(1, Math.sqrt(sum / data.length) * 4); } else if (levelOf) level = Math.max(0, Math.min(1, Number(levelOf()) || 0)); // the Android recorder's level
     hist.push(Math.max(0.04, Math.sqrt(level)));
     const n = barsFor(canvas.getBoundingClientRect().width);
     while (hist.length > n) hist.shift();
@@ -206,6 +227,8 @@ function iconBtn(doc, act, label, name, cls = '') {
  * the keyboard and screen readers: arrows move 5 s, Page keys 15 s, Home/End), the elapsed and
  * remaining time, and back 15 / play / forward 15. opts:
  *   src, title, when (ms), size          what to play and its heading
+ *   duration (s), peaks, size (bytes)    what is already known: a known length and bars skip the
+ *                                        decode, and files over DECODE_MAX are never decoded
  *   heading: bool                        show the title and date line (desktop detail pane)
  *   actions: {rename, del, save}         extra buttons; rename/del get (player) when tapped
  *   Audio, AC, fetch                     injectable for tests
@@ -216,7 +239,7 @@ export function createPlayer(doc, opts) {
   const root = el(doc, 'div', 'player');
   const audio = new Audio();
   audio.preload = 'metadata';
-  let duration = NaN, raw = null, destroyed = false, dragging = false, raf = 0;
+  let duration = Number.isFinite(opts.duration) && opts.duration > 0 ? opts.duration : NaN, raw = null, destroyed = false, dragging = false, raf = 0;
 
   if (opts.heading) {
     const head = el(doc, 'div', 'player-head');
@@ -257,7 +280,8 @@ export function createPlayer(doc, opts) {
   ctl.append(left, back, playBtn, fwd, right);
   root.append(wave, times, ctl);
 
-  const pos = () => (Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
+  let probing = false, probeBack = 0; // see the duration probe below
+  const pos = () => (probing ? probeBack : Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
   const known = () => Number.isFinite(duration) && duration > 0;
   function paint() {
     const p = known() ? Math.min(1, pos() / duration) : 0;
@@ -282,12 +306,25 @@ export function createPlayer(doc, opts) {
   audio.addEventListener('pause', () => { setPlaying(false); paint(); });
   audio.addEventListener('ended', () => { setPlaying(false); paint(); });
   audio.addEventListener('timeupdate', paint);
-  audio.addEventListener('loadedmetadata', () => { if (!known() && Number.isFinite(audio.duration)) { duration = audio.duration; paint(); } });
-  audio.addEventListener('durationchange', () => { if (!known() && Number.isFinite(audio.duration)) { duration = audio.duration; paint(); } });
+  // Chromium's WebM has no duration (Infinity) until played through: seeking far past the end once
+  // makes the browser find it; then go back to where the person was (fixDuration in voice.js).
+  audio.addEventListener('loadedmetadata', () => {
+    if (!known() && Number.isFinite(audio.duration) && audio.duration > 0) { duration = audio.duration; paint(); return; }
+    if (audio.duration === Infinity && !probing) { probeBack = pos(); probing = true; try { audio.currentTime = 1e7; } catch { probing = false; } }
+  });
+  audio.addEventListener('durationchange', () => {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    if (!known()) duration = audio.duration;
+    if (probing) { probing = false; try { audio.currentTime = probeBack; } catch { /* not seekable */ } }
+    paint();
+  });
 
+  function seekableEnd() {
+    try { const r = audio.seekable; return r && r.length ? r.end(r.length - 1) : NaN; } catch { return NaN; }
+  }
   function seek(sec) {
-    const max = known() ? duration : Number.isFinite(audio.duration) ? audio.duration : 0;
-    try { audio.currentTime = Math.max(0, Math.min(max || 0, sec)); } catch { /* not seekable yet */ }
+    probing = false; // the person's seek wins over going back after the probe
+    try { audio.currentTime = seekTarget(sec, duration, seekableEnd()); } catch { /* not seekable yet */ }
     paint();
   }
   function play() { const p = audio.play(); if (p?.catch) p.catch(() => setPlaying(false)); }
@@ -315,11 +352,12 @@ export function createPlayer(doc, opts) {
   });
 
   // Bars as soon as the box has a size; the decoded audio replaces the placeholder line.
-  raw = flatPeaks(RAW_BARS);
+  raw = Array.isArray(opts.peaks) && opts.peaks.length ? opts.peaks.slice() : flatPeaks(RAW_BARS);
   const ro = typeof doc.defaultView.ResizeObserver === 'function' ? new doc.defaultView.ResizeObserver(() => paint()) : null;
   ro?.observe(wave);
-  if (opts.src) {
-    audio.src = opts.src;
+  if (opts.src) audio.src = opts.src;
+  const decodeIt = opts.src && !(Array.isArray(opts.peaks) && opts.peaks.length && known()) && !(opts.size > DECODE_MAX);
+  if (decodeIt) {
     (opts.decode || decodePeaks)(opts.src, RAW_BARS, opts.AC, opts.fetch).then((r) => {
       if (destroyed || !r) return;
       raw = r.peaks;
@@ -382,7 +420,8 @@ export function renderList(list, items, { open, lengths = new Map(), now = Date.
  * round record button; while recording a sheet with the clock, a live waveform and a stop
  * button; after Stop the clip to listen to with an optional title, Save and Discard. Buttons
  * carry data-v like the in-note panel (the app handles them); the record button is data-v
- * "record". deps: {stream() → MediaStream|null, AC, Audio, decode, now}. Returns redraw(v).
+ * "record". deps: {stream() → MediaStream|null, level() → 0..1 (the Android recorder's),
+ * quality() → the chosen QUALITY id (shows the picker), AC, Audio, decode, now}. Returns redraw(v).
  */
 export function mountSheet(root, deps = {}) {
   const doc = root.ownerDocument;
@@ -396,10 +435,18 @@ export function mountSheet(root, deps = {}) {
     b.append(el(doc, 'span', 'rec-core'));
     return b;
   };
+  // The recording quality for new takes (exactly two targets); data-vquality, the app stores it.
+  const qualityPicker = (cur) => {
+    const l = el(doc, 'label', 'rec-quality');
+    const sel = el(doc, 'select'); sel.dataset.vquality = '';
+    for (const q of QUALITY) { const o = el(doc, 'option', '', q.label); o.value = q.id; o.selected = q.id === cur; sel.append(o); }
+    l.append(el(doc, 'span', 'muted', 'Quality'), sel);
+    return l;
+  };
   function teardown() { wave?.stop(); wave = null; player?.destroy(); player = null; }
 
   return function draw(v) {
-    const k = [v.phase, v.message, v.url, v.diag?.name, v.diag?.step].join('\u0001');
+    const k = [v.phase, v.message, v.url, v.native, v.wake, v.diag?.name, v.diag?.step].join('\u0001');
     const clockEl = root.querySelector('[data-clock]');
     if (k === key) { if (clockEl) clockEl.textContent = liveClock(v.elapsed); return; }
     const had = root.contains(doc.activeElement) ? doc.activeElement.dataset.v || (doc.activeElement.matches?.('[data-vtitle]') ? 'title' : '') : '';
@@ -424,6 +471,8 @@ export function mountSheet(root, deps = {}) {
         const clock = el(doc, 'p', 'sheet-clock', liveClock(v.elapsed)); clock.dataset.clock = '';
         clock.setAttribute('role', 'timer');
         kids.push(c, clock);
+        const note = recordingNote(v);
+        if (note) kids.push(el(doc, 'p', 'sheet-msg muted rec-note', note));
         const row = el(doc, 'div', 'sheet-row rec-row');
         const discard = btn('discard', 'Discard', 'plain discard');
         const stop = recBtn(true); stop.disabled = v.phase === 'stopping';
@@ -431,16 +480,17 @@ export function mountSheet(root, deps = {}) {
         kids.push(row);
         root.replaceChildren(...kids);
         const s = deps.stream?.();
-        if (v.phase === 'recording') wave = liveWave(c, s, deps.AC);
+        if (v.phase === 'recording') wave = liveWave(c, s, deps.AC, v.native ? deps.level : null);
         break;
       }
       case 'review':
       case 'error':
       case 'saving': {
-        kids.push(el(doc, 'p', 'sheet-title', v.phase === 'saving' ? 'Saving…' : v.phase === 'error' && !v.url ? 'Can’t record' : 'New Recording'));
+        const has = !!(v.url || v.native);
+        kids.push(el(doc, 'p', 'sheet-title', v.phase === 'saving' ? 'Saving…' : v.phase === 'error' && !has ? 'Can’t record' : 'New Recording'));
         if (v.message) { const m = el(doc, 'p', 'sheet-msg', v.message); m.setAttribute('role', 'status'); kids.push(m); }
         if (v.diag && v.phase === 'error') kids.push(el(doc, 'p', 'sheet-msg muted vm-diag', `Details: ${v.diag.name} while ${v.diag.step}`));
-        if (v.url && v.canAttach && !v.imported && v.phase !== 'saving') {
+        if (has && v.canAttach && !v.imported && v.phase !== 'saving') {
           const t = el(doc, 'input', 'sheet-name');
           t.type = 'text'; t.value = v.title; t.maxLength = 100; t.autocomplete = 'off'; t.dataset.vtitle = '';
           t.placeholder = v.at ? (deps.stampOf ? deps.stampOf(v.at) : '') : 'Title';
@@ -448,18 +498,20 @@ export function mountSheet(root, deps = {}) {
           kids.push(t);
         }
         if (v.url) {
-          player = createPlayer(doc, { src: v.url, title: 'the new recording', Audio: deps.Audio, AC: deps.AC, decode: deps.decode });
+          player = createPlayer(doc, { src: v.url, title: 'the new recording', Audio: deps.Audio, AC: deps.AC, decode: deps.decode, duration: v.duration ? v.duration / 1000 : NaN, peaks: v.peaks, size: v.size });
           kids.push(player.el);
-        }
+        } else if (v.native && v.phase !== 'saving') kids.push(el(doc, 'p', 'sheet-msg muted', 'Getting the recording ready to play…'));
+        const q = qualityText(v);
+        if (q && has) kids.push(el(doc, 'p', 'sheet-sub muted sheet-quality', q));
         const row = el(doc, 'div', 'sheet-row');
         if (v.phase === 'saving') row.append(btn('cancel', 'Cancel', 'ghost'));
         else {
-          row.append(btn(v.url ? 'discard' : 'dismiss', v.url ? 'Discard' : 'Close', v.url ? 'plain discard' : 'ghost'));
+          row.append(btn(has ? 'discard' : 'dismiss', has ? 'Discard' : 'Close', has ? 'plain discard' : 'ghost'));
           if (v.url) {
             const a = el(doc, 'a', 'button ghost vm-save', 'Save file'); a.href = v.url; a.download = v.name || 'voice note'; a.dataset.v = 'savefile';
             row.append(a);
           }
-          if (v.url && v.canAttach) row.append(btn('attach', v.phase === 'error' ? 'Try again' : 'Save', 'primary'));
+          if (has && v.canAttach) row.append(btn('attach', v.phase === 'error' ? 'Try again' : 'Save', 'primary'));
         }
         kids.push(row);
         break;
@@ -470,7 +522,7 @@ export function mountSheet(root, deps = {}) {
         break;
     }
     if (v.phase !== 'recording' && v.phase !== 'stopping') {
-      if (v.phase === 'idle' || (v.phase === 'error' && !v.url)) { const dock = el(doc, 'div', 'dock'); dock.append(recBtn(false)); kids.push(dock); }
+      if (v.phase === 'idle' || (v.phase === 'error' && !v.url && !v.native)) { const dock = el(doc, 'div', 'dock'); dock.append(recBtn(false)); if (deps.quality) dock.append(qualityPicker(deps.quality())); kids.push(dock); }
       root.replaceChildren(...kids);
     }
     const want = had && (had === 'title' ? root.querySelector('[data-vtitle]') : root.querySelector(`[data-v="${had}"]`));

@@ -13,6 +13,15 @@
 // HTML). enhanceAudio() then gives local audio links in the preview a native player (controls, no
 // autoplay, same-origin /file URLs only).
 //
+// In the Sol Android app (deps.native, from native-rec.js) the shell records instead: its
+// microphone foreground service keeps the take going with the screen locked, in another app or
+// with Notes closed, until Stop here or on its notification. leave() then never stops it; a page
+// that loads while a take is running or waiting calls resume() to show it again with its real
+// elapsed time. Stopping uploads the finished file once (streamed by the shell) for review, and
+// saving hands that blob to the same notes.recording / notes.attach calls, then tells the shell to
+// delete its copy. A take is never silently dropped: a cut-off or failed take comes back for
+// review with what was captured and the reason.
+//
 // No imports and no DOM work at import time, so test/voice.test.js drives it with fakes.
 
 /** File names that the preview plays and the attach flow treats as audio. */
@@ -65,7 +74,21 @@ export const MSG = {
   interrupted: 'Recording stopped early because the microphone went away. Listen before you attach it.',
   recorderStopped: 'The recorder stopped because of an error. What was captured is kept; listen before you attach it.',
   gone: 'The note this memo was recorded in was renamed or deleted elsewhere. Attach it here, save the file, or discard it.',
+  nativeStopped: 'The recording stopped early. What was captured is kept; listen before you save it.',
+  upload: "Couldn't read the recording from the phone's storage: ",
 };
+
+/** Recording quality targets: exactly these two, 128 kbps by default. */
+export const QUALITY = [
+  { id: 'standard', bps: 128000, label: 'Standard (128 kbps)' },
+  { id: 'high', bps: 256000, label: 'High (256 kbps)' },
+];
+/** The bitrate for a stored quality id; anything else is the default. */
+export const qualityBps = (id) => (QUALITY.find((q) => q.id === id) || QUALITY[0]).bps;
+/** The average bitrate a file really has, in kbps (bytes * 8 / milliseconds), or 0 when unknown. */
+export function measuredKbps(bytes, ms) {
+  return bytes > 0 && ms > 0 ? Math.round((bytes * 8) / ms) : 0;
+}
 
 /** Why recording can't start here (a MSG key), or "" when it can. */
 export function unsupported(env) {
@@ -118,6 +141,10 @@ export function sizeText(n) {
  *   insert(markdown, target) → boolean                types the link into the open note when it
  *                                                     is still target's note; false otherwise
  *   onChange(view)                                    redraw
+ *   native                                            the Android shell's recorder (native-rec.js), or null
+ *   quality() → bitrate                               the chosen target (128000 or 256000)
+ *   startText(code), nativeText(state) → string       Android start errors and cut-off reasons, in words
+ *   wakeLock() → sentinel                             screen wake lock, the fallback for browser capture
  *   createURL, revokeURL, Blob, File, now, setInterval, clearInterval   (defaults: the browser's)
  */
 export function createRecorder(deps) {
@@ -133,12 +160,19 @@ export function createRecorder(deps) {
   let clip = null; // {blob, type, ext, name, url, target, markdown?}
   let seq = 0; // bumps on every cancel, so a late permission answer or recorder event is ignored
   let saveSeq = 0;
+  const nat = d.native || null;
+  let natId = ''; // the native take being recorded
+  let natOff = null;
+  let wake = null; // screen wake lock sentinel (browser capture only)
+  let bps = 0; // the target this take was asked for
 
   const view = () => ({
     phase, message, target: clip?.target || target,
     elapsed: phase === 'recording' ? d.now() - started : elapsed,
-    name: clip ? nameOf(clip) : '', title: clip?.title || '', at: clip?.at || 0, imported: !!clip?.imported, diag, url: clip?.url || '', size: clip?.blob?.size || 0,
+    name: clip ? nameOf(clip) : '', title: clip?.title || '', at: clip?.at || 0, imported: !!clip?.imported, diag, url: clip?.url || '', size: clip?.blob?.size || clip?.size || 0,
     canAttach: !!clip?.ext, orphan: message === MSG.gone,
+    native: !!(natId || clip?.native), bitrate: clip?.bitrate || bps, kbps: clip ? measuredKbps(clip.blob?.size || clip.size || 0, clip.duration || 0) : 0,
+    duration: clip?.duration || 0, peaks: clip?.peaks || null, wake: !!wake, gaps: clip?.gaps || [],
   });
   const nameOf = (c) => (c.imported ? c.name : (stemFor(c.title) || c.stamp) + c.ext);
   const emit = () => d.onChange(view());
@@ -150,9 +184,17 @@ export function createRecorder(deps) {
     rec = null;
     if (stream) for (const t of stream.getTracks()) { t.onended = null; try { t.stop(); } catch { /* gone */ } }
     stream = null;
+    unwake();
   }
+  // Keep-screen-awake is a fallback for browser capture only (a page's MediaRecorder stops when
+  // the screen goes off); it is held only while recording and released on every way out.
+  async function wakeUp() {
+    if (!d.wakeLock || wake) return;
+    try { const s = await d.wakeLock(); if (phase === 'recording' && !natId && !wake) { wake = s; emit(); } else s?.release?.(); } catch { /* not allowed: record anyway */ }
+  }
+  function unwake() { const s = wake; wake = null; try { s?.release?.(); } catch { /* gone */ } }
   function dropClip() {
-    if (clip?.url) d.revokeURL(clip.url);
+    if (clip?.url && !clip.hash) d.revokeURL(clip.url); // a native clip's URL is the blob store's, not an object URL
     clip = null;
   }
   function failStart(msg) { release(); target = null; set('error', msg); return false; }
@@ -160,9 +202,11 @@ export function createRecorder(deps) {
   /** Starts recording into target's note. Call only from the Record button's click. */
   async function record(t) {
     if (phase === 'asking' || phase === 'recording' || phase === 'stopping' || phase === 'saving' || clip) return false;
+    if (nat) return recordNative(t);
     const why = unsupported(d);
     if (why) return failStart(MSG[why]);
     const my = ++seq;
+    bps = d.quality?.() || 0;
     type = pickType(d.MediaRecorder);
     target = t; interrupted = false; recFailed = false; elapsed = 0; diag = null;
     set('asking');
@@ -174,7 +218,8 @@ export function createRecorder(deps) {
     }
     if (my !== seq) { for (const tr of st.getTracks()) tr.stop(); return false; } // cancelled while asking
     stream = st;
-    try { rec = type ? new d.MediaRecorder(st, { mimeType: type }) : new d.MediaRecorder(st); } catch (e) {
+    const opt = { ...(type ? { mimeType: type } : {}), ...(bps ? { audioBitsPerSecond: bps } : {}) };
+    try { rec = Object.keys(opt).length ? new d.MediaRecorder(st, opt) : new d.MediaRecorder(st); } catch (e) {
       diag = { name: e?.name || 'Error', step: 'recorder-create' };
       return failStart(e?.name === 'NotSupportedError' ? MSG.codec : MSG.recorder);
     }
@@ -190,14 +235,116 @@ export function createRecorder(deps) {
     started = d.now();
     timer = d.setInterval(emit, 500);
     set('recording');
+    wakeUp();
+    return true;
+  }
+
+  // ---- the Android shell's recorder
+
+  function listen() {
+    if (!natOff) natOff = nat.onChange((st) => natEvent(st));
+  }
+  /** Asks the shell to start a take for target t (Android may first show its permission prompt). */
+  async function recordNative(t) {
+    const my = ++seq;
+    target = t; elapsed = 0; diag = null; bps = d.quality?.() || 128000;
+    listen();
+    set('asking');
+    let st;
+    try { st = await nat.start(bps, JSON.stringify({ path: t?.path || '', standalone: !!t?.standalone })); } catch (e) {
+      if (my !== seq) return false;
+      const code = e?.code || 'start';
+      diag = { name: code, step: 'android-start' };
+      return failStart(d.startText?.(code) || MSG.recorder);
+    }
+    if (my !== seq) { nat.discard(st.id); return false; } // cancelled while Android was asking
+    live(st);
+    return true;
+  }
+  function live(st) {
+    natId = st.id;
+    started = d.now() - (st.elapsed || 0);
+    bps = st.bitrate || bps;
+    if (!timer) timer = d.setInterval(emit, 500);
+    set('recording');
+  }
+  function natEvent(st) {
+    if (!natId || st.id !== natId) {
+      // A take started or finished elsewhere (the notification, another Notes page): show it.
+      if (!natId && !clip && (phase === 'idle' || phase === 'error') && (st.phase === 'recording' || st.phase === 'finished')) resumeFrom(st);
+      return;
+    }
+    if (st.phase === 'finished') natDone(st);
+    else if (st.phase === 'idle' || st.phase === 'none') { natId = ''; if (timer) { d.clearInterval(timer); timer = 0; } target = null; set('idle'); }
+  }
+  function natDone(st) {
+    if (timer) { d.clearInterval(timer); timer = 0; }
+    const t = target || parseCtx(st.ctx);
+    natId = ''; target = null;
+    elapsed = st.duration || st.elapsed || 0;
+    const ext = st.ext ? '.' + st.ext : '';
+    if (!st.bytes) { nat.discard(st.id); set(st.error ? 'error' : 'idle', st.error || MSG.empty); return; }
+    clip = {
+      native: st.id, type: st.mime || '', ext, at: st.started || d.now(), stamp: stamp(new Date(st.started || d.now()), '-'), title: '', name: '',
+      url: '', size: st.bytes, duration: st.duration || 0, bitrate: st.bitrate || bps, target: t?.path || t?.standalone ? t : { standalone: true, path: 'voice-notes' },
+      peaks: nat.bars(st.id, 120), hash: '', gaps: st.gaps || [],
+    };
+    const cut = st.interrupted || st.error;
+    set(cut ? 'error' : 'review', cut ? (d.nativeText?.(st) || MSG.nativeStopped) : '');
+    fetchClip(clip);
+  }
+  /** Streams the finished file into the blob store once, so it can be heard before saving. */
+  async function fetchClip(c) {
+    if (c.hash) return;
+    if (c.loading) return c.loading;
+    c.loading = (async () => {
+      try {
+        const b = await nat.upload(c.native, nameOf(c));
+        if (clip !== c) return;
+        c.hash = b.hash; c.size = b.size; c.url = '/_sol/v1/blobs/' + b.hash;
+        emit();
+      } catch (e) {
+        if (clip !== c) return;
+        c.uploadError = e?.message || String(e);
+        if (phase === 'review') set('error', MSG.upload + c.uploadError);
+      } finally { c.loading = null; }
+    })();
+    return c.loading;
+  }
+  function parseCtx(s) {
+    try { const o = JSON.parse(s || '{}'); return { path: String(o.path || ''), standalone: !!o.standalone }; } catch { return null; }
+  }
+  function resumeFrom(st) {
+    if (st.phase === 'recording') { target = parseCtx(st.ctx); live(st); } else if (st.phase === 'finished') natDone(st);
+  }
+  /**
+   * After a page load: shows a take the shell is still recording (with its real elapsed time) or
+   * one that finished or was cut off while Notes was closed. True when there was one.
+   */
+  function resume() {
+    if (!nat || natId || clip || (phase !== 'idle' && phase !== 'error')) return false;
+    listen();
+    const st = nat.state();
+    if (st.phase !== 'recording' && st.phase !== 'finished') return false;
+    resumeFrom(st);
     return true;
   }
 
   /** Stops recording and keeps the clip for review. */
   function stop() {
     if (phase !== 'recording') return;
+    if (natId) {
+      const my = natId;
+      if (timer) { d.clearInterval(timer); timer = 0; }
+      elapsed = d.now() - started;
+      set('stopping');
+      if (!nat.stop()) { const st = nat.state(); if (st.id === my && st.phase === 'finished') natDone(st); else if (st.phase === 'recording') live(st); else natEvent({ id: my, phase: 'idle' }); return; }
+      d.setTimeout(() => { if (natId === my && phase === 'stopping') { const st = nat.state(); if (st.id === my && st.phase === 'finished') natDone(st); } }, 5000);
+      return;
+    }
     elapsed = d.now() - started;
     if (timer) { d.clearInterval(timer); timer = 0; }
+    unwake();
     set('stopping');
     const my = seq;
     let waiting = false;
@@ -216,7 +363,7 @@ export function createRecorder(deps) {
     const blob = new d.Blob(chunks, { type: mime });
     chunks = [];
     const ext = extFor(mime);
-    clip = { blob, type: mime.split(';')[0], ext, at: d.now(), stamp: stamp(new Date(d.now()), '-'), title: '', name: '', url: d.createURL(blob), target: t };
+    clip = { blob, type: mime.split(';')[0], ext, at: d.now(), stamp: stamp(new Date(d.now()), '-'), title: '', name: '', url: d.createURL(blob), target: t, duration: elapsed, bitrate: bps };
     if (!ext) set('error', MSG.codec);
     else set('review', interrupted ? (recFailed ? MSG.recorderStopped : MSG.interrupted) : '');
   }
@@ -244,22 +391,31 @@ export function createRecorder(deps) {
     set('saving');
     try {
       const name = nameOf(c);
-      const file = typeof d.File === 'function' ? new d.File([c.blob], name, { type: c.blob.type || c.type }) : c.blob;
-      const b = await d.putBlob(file);
+      let hash;
+      if (c.native) {
+        if (!c.hash) { c.uploadError = ''; await fetchClip(c); }
+        if (!c.hash) throw new Error(MSG.upload + (c.uploadError || 'unknown error'));
+        hash = c.hash;
+      } else {
+        const file = typeof d.File === 'function' ? new d.File([c.blob], name, { type: c.blob.type || c.type }) : c.blob;
+        hash = (await d.putBlob(file)).hash;
+      }
       if (my !== saveSeq || clip !== c) return 'none';
       if (c.target.standalone) {
-        await d.call('notes.recording', {name, blob:b.hash});
+        await d.call('notes.recording', { name, blob: hash });
         if (my !== saveSeq || clip !== c) return 'none';
+        if (c.native) nat.accept(c.native); // saved: the phone's copy can go
         dropClip();
         set('idle');
         return 'saved';
       }
-      const r = await d.call('notes.attach', { note: c.target.path, name, blob: b.hash });
+      const r = await d.call('notes.attach', { note: c.target.path, name, blob: hash });
       if (my !== saveSeq || clip !== c) return 'none';
+      if (c.native) { nat.accept(c.native); c.native = ''; }
       c.markdown = r.markdown;
     } catch (e) {
       if (my !== saveSeq || clip !== c) return 'none';
-      set('error', e?.code === 'not_found' && /note/i.test(e?.message || '') ? MSG.gone : 'Could not attach the memo: ' + (e?.message || e) + '. It is kept here; try again.');
+      set('error', e?.code === 'not_found' && /note/i.test(e?.message || '') ? MSG.gone : (c.target.standalone ? 'Could not save the recording: ' : 'Could not attach the memo: ') + (e?.message || e) + '. It is kept here; try again.');
       return 'failed';
     }
     return insertStored() ? 'inserted' : 'stored';
@@ -290,22 +446,28 @@ export function createRecorder(deps) {
   /** Throws away whatever is in progress or waiting. A save in flight is cancelled first. */
   function discard() {
     seq++; saveSeq++;
+    if (natId) nat.discard(natId);
+    if (clip?.native) nat.discard(clip.native);
+    natId = '';
     release();
     target = null; chunks = [];
     dropClip();
     set('idle');
   }
   /** The note was closed or switched, or the page hid: never keep the mic open for it. */
+  // A native take keeps recording: the shell owns it until Stop (here or on its notification).
   function leave() {
+    if (natId || (nat && phase === 'asking')) return;
     if (phase === 'asking') { seq++; release(); target = null; set('idle'); } else if (phase === 'recording') stop();
   }
-  /** The app is going away: release everything. */
-  function destroy() { seq++; saveSeq++; release(); dropClip(); phase = 'idle'; }
+  /** The app is going away: release everything. A native take keeps recording; a native clip stays on the phone. */
+  function destroy() { seq++; saveSeq++; natOff?.(); natOff = null; release(); dropClip(); phase = 'idle'; }
   /** Clears a message that has no clip behind it (a start failure, "nothing recorded"). */
   function dismiss() { if (!clip && (phase === 'error' || phase === 'idle')) { target = null; set('idle'); } }
 
   // stream: the live microphone stream while recording (for a level meter), else null.
-  return { record, stop, take, setTitle, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, view, get clip() { return clip; }, get stream() { return phase === 'recording' ? stream : null; } };
+  // level(): the native take's input level 0..1 while recording (for a meter), else 0.
+  return { record, stop, take, setTitle, save, insertStored, cancelSave, retarget, discard, leave, destroy, dismiss, resume, view, get clip() { return clip; }, get stream() { return phase === 'recording' ? stream : null; }, level: () => (natId && phase === 'recording' ? nat.level() : 0) };
 }
 
 // ---------------------------------------------------------------- the panel
@@ -318,7 +480,7 @@ export function createRecorder(deps) {
  */
 export function renderPanel(el, v, ctx) {
   const doc = el.ownerDocument;
-  const key = [v.phase, v.message, v.url, ctx.current, ctx.title, ctx.canHere, v.diag?.name, v.diag?.step].join('\u0001');
+  const key = [v.phase, v.message, v.url, v.native, v.wake, ctx.current, ctx.title, ctx.canHere, v.diag?.name, v.diag?.step].join('\u0001');
   if (v.phase === 'idle' && !v.message) { el.hidden = true; el.replaceChildren(); delete el.dataset.key; return; }
   el.hidden = false;
   const clockEl = el.querySelector('[data-clock]');
@@ -347,25 +509,30 @@ export function renderPanel(el, v, ctx) {
       const stop = btn('stop', 'Stop', 'primary');
       stop.disabled = v.phase === 'stopping';
       row.append(stop, btn('discard', 'Discard', 'danger'));
+      const note = recordingNote(v);
+      if (note) kids.push(node('p', 'vm-sub muted', note));
       break;
     }
     case 'review':
     case 'error':
     case 'saving':
     case 'stored': {
+      const has = !!(v.url || v.native);
       if (v.url) {
         const au = node('audio', 'vm-player');
         au.controls = true; au.preload = 'metadata'; fixDuration(au); au.src = v.url;
         au.setAttribute('aria-label', 'Listen to the memo before attaching it');
         kids.push(au);
-      }
+      } else if (v.native && v.phase !== 'stored') kids.push(node('p', 'vm-sub muted', 'Getting the recording ready to play…'));
       const what = v.name ? `${v.name}${v.size ? ' · ' + sizeText(v.size) : ''}${forNote}` : '';
+      const q = qualityText(v);
+      if (q && v.phase !== 'stored') kids.push(node('p', 'vm-sub muted vm-quality', q));
       if (v.phase === 'saving') msg.textContent = `Attaching ${v.name}${forNote}…`;
       else if (v.phase === 'stored') msg.textContent = ctx.current ? `${v.name} is in the attachments; insert its link here.` : `${v.name} is saved in the attachments${forNote}. Open that note to insert its link.`;
       else msg.textContent = v.message || what;
       if (v.phase === 'error' && v.message && what) kids.push(node('p', 'vm-sub muted', what));
       if (v.diag && v.phase === 'error') kids.push(node('p', 'vm-sub muted vm-diag', `Details: ${v.diag.name} while ${v.diag.step}`));
-      if (v.url && v.canAttach && !v.imported && (v.phase === 'review' || v.phase === 'error')) {
+      if (has && v.canAttach && !v.imported && (v.phase === 'review' || v.phase === 'error')) {
         const t = node('input', 'vm-title');
         t.type = 'text'; t.value = v.title; t.placeholder = v.at ? 'Title (optional): ' + stamp(new Date(v.at)) : 'Title (optional)';
         t.maxLength = 100; t.autocomplete = 'off'; t.dataset.vtitle = '';
@@ -375,7 +542,7 @@ export function renderPanel(el, v, ctx) {
       if (v.phase === 'saving') row.append(btn('cancel', 'Cancel'));
       else if (v.phase === 'stored') {
         row.append(ctx.current ? btn('insert', 'Insert link', 'primary') : btn('open', 'Open note', 'primary'));
-      } else if (v.url) {
+      } else if (has) {
         if (v.orphan) { if (ctx.canHere) row.append(btn('here', 'Attach here', 'primary')); } else if (!v.canAttach) { /* unknown format: download or discard only */ } else if (ctx.current) row.append(btn('attach', v.phase === 'error' ? 'Try again' : ctx.standalone ? 'Save recording' : 'Attach', 'primary'));
         else row.append(btn('open', 'Open note', 'primary'));
       }
@@ -385,8 +552,8 @@ export function renderPanel(el, v, ctx) {
         a.dataset.v = 'savefile';
         row.append(a);
       }
-      if (v.phase !== 'saving') row.append(v.url ? btn('discard', v.phase === 'stored' ? 'Dismiss' : 'Discard', v.phase === 'stored' ? '' : 'danger') : btn('dismiss', 'Close'));
-      if (!ctx.standalone && !v.url && v.phase === 'error') row.prepend(btn('import', 'Import audio file', 'primary'));
+      if (v.phase !== 'saving') row.append(has ? btn('discard', v.phase === 'stored' ? 'Dismiss' : 'Discard', v.phase === 'stored' ? '' : 'danger') : btn('dismiss', 'Close'));
+      if (!ctx.standalone && !has && v.phase === 'error') row.prepend(btn('import', 'Import audio file', 'primary'));
       break;
     }
     case 'idle': // a message with no clip ("Nothing was recorded")
@@ -399,6 +566,18 @@ export function renderPanel(el, v, ctx) {
   const active = doc.activeElement;
   if (want) want.focus();
   else if (changed && (!active || active === doc.body || active.dataset?.cmd === 'record')) row.querySelector('button:not([disabled])')?.focus();
+}
+
+/** What the recording panel says under the clock: how capture survives the screen going off. */
+export function recordingNote(v) {
+  if (v.native) return 'Keeps recording with the screen off or in other apps. Stop here or from the notification.';
+  if (v.wake) return 'Keeping the screen on: this browser stops recording when the screen turns off.';
+  return '';
+}
+/** "Target 128 kbps · actual 131 kbps", or "" before there is a file. */
+export function qualityText(v) {
+  if (!v.bitrate || v.imported) return '';
+  return `Target ${Math.round(v.bitrate / 1000)} kbps` + (v.kbps ? ` · actual ${v.kbps} kbps` : '');
 }
 
 // ---------------------------------------------------------------- playback in the preview

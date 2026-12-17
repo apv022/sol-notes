@@ -6,7 +6,8 @@ import { toast, setTheme } from '/kit/kit.js';
 import { render as mdRender, renderInline } from '/md.js';
 import { bindSelect, revalidate, inOrder, settle } from '/select.js';
 import { mountTools, moreItems, NARROW_HEADER } from '/tools.js';
-import { createRecorder, renderPanel, enhanceAudio, fileName, stamp, fixDuration } from '/voice.js';
+import { createRecorder, renderPanel, enhanceAudio, fileName, stamp, fixDuration, qualityBps, QUALITY, clock } from '/voice.js';
+import { createNative, START_ERR, CUT } from '/native-rec.js';
 import { createPlayer, renderList, mountSheet, titleOf as clipTitle } from '/memos.js';
 
 const $ = (id) => document.getElementById(id);
@@ -288,7 +289,7 @@ function route() {
 
 async function open(path) {
   if (state.cur && state.cur.path === path) { setView('edit'); return; }
-  voice.leave(); // switching notes stops a recording (kept for review in its own note)
+  voice.leave(); // switching notes stops a browser recording (kept for review in its own note); an Android take keeps going
   const prev = state.cur;
   await flush();
   if (prev) await nameUntitled(prev);
@@ -696,6 +697,21 @@ function insertLink(markdown, target) {
 // ---------- voice memos (ui/voice.js) ----------
 
 const media = navigator.mediaDevices;
+// In the Sol Android app the shell records (a microphone foreground service that keeps going with
+// the screen off, in other apps and with Notes closed); elsewhere the page's MediaRecorder does.
+const native = createNative(window.SolAndroid, window);
+const QKEY = 'notes-rec-quality';
+const qualityId = () => (QUALITY.some((q) => q.id === store.get(QKEY, '')) ? store.get(QKEY, '') : QUALITY[0].id);
+/** Why the Android recorder stopped a take early, for its review. */
+function nativeText(st) {
+  const parts = [];
+  if (st.interrupted) parts.push(CUT[st.reason] || CUT.unknown);
+  if (st.error) parts.push(st.error);
+  const gaps = (st.gaps || []).filter((g) => g[1] > g[0]);
+  if (gaps.length) parts.push(`Android silenced the microphone ${gaps.length === 1 ? 'once' : gaps.length + ' times'} (a call or another app), ${clock(gaps.reduce((a, g) => a + g[1] - g[0], 0))} in all; those parts are quiet.`);
+  parts.push('What was captured is kept; listen before you save it.');
+  return parts.join(' ');
+}
 const voice = createRecorder({
   secure: window.isSecureContext,
   getUserMedia: media?.getUserMedia ? (c) => media.getUserMedia(c) : undefined,
@@ -703,7 +719,15 @@ const voice = createRecorder({
   putBlob, call,
   insert: insertLink,
   onChange: () => drawVoice(),
+  native,
+  quality: () => qualityBps(qualityId()),
+  startText: (code) => START_ERR[code] || START_ERR.start,
+  nativeText,
+  // Labeled fallback for browser capture only: never used when the Android recorder is there.
+  wakeLock: !native && navigator.wakeLock ? () => navigator.wakeLock.request('screen') : undefined,
 });
+native?.visible(!document.hidden);
+document.addEventListener('visibilitychange', () => native?.visible(!document.hidden));
 // The same recorder owns the microphone in both views. An unfinished memo
 // stays with its original destination when navigating between them.
 // ---------- the Voice Notes tab (ui/memos.js): list, player, record sheet ----------
@@ -826,7 +850,8 @@ async function deleteClip(name) {
     await listClips();
   } catch (err) { toast(err.message, { kind: 'error' }); }
 }
-const drawSheet = mountSheet($('clip-review'), { stream: () => voice.stream, stampOf: (ms) => stamp(new Date(ms)) });
+const drawSheet = mountSheet($('clip-review'), { stream: () => voice.stream, level: () => voice.level(), quality: qualityId, stampOf: (ms) => stamp(new Date(ms)) });
+$('clip-review').addEventListener('change', (e) => { if (e.target.matches('[data-vquality]')) store.set(QKEY, e.target.value); });
 async function recordClip() {
   vstate.player?.pause();
   if (!await voice.record({standalone:true,path:'voice-notes'}) && voice.clip) toast('Save or discard the current recording first.');
@@ -880,6 +905,7 @@ $('audiofile').addEventListener('change', (e) => {
   if (!voice.take(f, { path: state.cur.path })) attach([f]);
 });
 window.addEventListener('beforeunload', () => voice.leave());
+voice.resume(); // a take still recording, or one that ended while Notes was closed
 
 $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
 $ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); attach(fs); } });

@@ -1,7 +1,7 @@
 // Tests for ui/memos.js (the Voice Notes tab): helpers, the list, the player and the record sheet.
 // Fake audio element and decoder; every clip is synthetic. Open test/index.html in a browser.
 import { test, assert } from '../../../ui/kit/testing.js';
-import { dur, liveClock, relDay, titleOf, peaks, resample, flatPeaks, barsFor, renderList, createPlayer, mountSheet, SKIP, RAW_BARS } from '../ui/memos.js';
+import { dur, liveClock, relDay, titleOf, peaks, resample, flatPeaks, barsFor, renderList, createPlayer, mountSheet, SKIP, RAW_BARS, seekTarget, DECODE_MAX } from '../ui/memos.js';
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -127,6 +127,83 @@ test('memos player: tapping the waveform seeks there; rename and delete call bac
   assert.equal(renamed, 1); assert.equal(deleted, 1);
   p.destroy();
   box.remove();
+});
+
+test('memos skip: ±15 s works before the length is known (fresh WebM clip) and after saving', async () => {
+  assert.equal(seekTarget(15, NaN, NaN), 15, 'unknown length no longer pins seeks to 0');
+  assert.equal(seekTarget(-3, NaN, NaN), 0);
+  assert.equal(seekTarget(50, 40, NaN), 40);
+  assert.equal(seekTarget(50, NaN, 30), 30, 'seekable range bounds it when that is all there is');
+  assert.equal(seekTarget(NaN, 40, NaN), 0);
+  // Before saving: a Chromium WebM blob reports Infinity and its decode fails (or is still running).
+  const box = host();
+  let probe = 0;
+  class WebmAudio extends FakeAudio {
+    constructor() { super(); this.duration = Infinity; }
+    set currentTime(v) { if (v === 1e7) probe++; this._t = v; }
+    get currentTime() { return this._t || 0; }
+  }
+  const p = createPlayer(document, { src: 'blob:fake/9', title: 'Fresh', Audio: WebmAudio, decode: async () => null });
+  box.append(p.el);
+  p.audio.dispatchEvent(new Event('loadedmetadata'));
+  assert.equal(probe, 1, 'probes for the real length');
+  p.el.querySelector('[data-p="fwd"]').click();
+  assert.equal(p.audio.currentTime, SKIP, 'forward 15 before the length is found');
+  p.el.querySelector('[data-p="fwd"]').click();
+  p.el.querySelector('[data-p="back"]').click();
+  assert.equal(p.audio.currentTime, SKIP);
+  p.audio.duration = 95; p.audio.dispatchEvent(new Event('durationchange'));
+  assert.equal(p.duration, 95);
+  p.el.querySelector('[data-p="fwd"]').click();
+  assert.equal(p.audio.currentTime, 2 * SKIP);
+  p.destroy();
+  // After saving: the file from /file?path= with a known length.
+  const q = createPlayer(document, { src: '/file?path=voice-notes%2Fa.ogg', title: 'Saved', Audio: FakeAudio, decode: fakeDecode(3600), actions: {} });
+  box.append(q.el);
+  await tick();
+  q.seek(1800);
+  q.el.querySelector('[data-p="fwd"]').click();
+  assert.equal(q.audio.currentTime, 1800 + SKIP);
+  q.el.querySelector('[data-p="back"]').click(); q.el.querySelector('[data-p="back"]').click();
+  assert.equal(q.audio.currentTime, 1800 - SKIP);
+  q.seek(3599); q.el.querySelector('[data-p="fwd"]').click();
+  assert.equal(q.audio.currentTime, 3600, 'stops at the end');
+  q.destroy();
+  box.remove();
+});
+
+test('memos player: long takes are not decoded; known length and bars skip the decode', async () => {
+  let decoded = 0;
+  const decode = async () => { decoded++; return { peaks: flatPeaks(RAW_BARS), duration: 10 }; };
+  const big = createPlayer(document, { src: 'x', Audio: FakeAudio, decode, size: DECODE_MAX + 1 });
+  const known = createPlayer(document, { src: 'y', Audio: FakeAudio, decode, duration: 3600, peaks: [0.1, 0.5, 1] });
+  await tick();
+  assert.equal(decoded, 0);
+  assert.equal(known.duration, 3600);
+  assert.deepEqual(known.bars, [0.1, 0.5, 1]);
+  const small = createPlayer(document, { src: 'z', Audio: FakeAudio, decode, size: 1000 });
+  await tick();
+  assert.equal(decoded, 1);
+  big.destroy(); known.destroy(); small.destroy();
+});
+
+test('memos sheet: a native take keeps Save and Discard while playback loads; quality picker at rest', async () => {
+  const root = host();
+  root.className = 'sheet';
+  const draw = mountSheet(root, { stream: () => null, level: () => 0.5, quality: () => 'high', Audio: FakeAudio, decode: fakeDecode(3), now: () => 100000 });
+  draw({ phase: 'idle', message: '' });
+  const sel = root.querySelector('[data-vquality]');
+  assert.deepEqual([...sel.options].map((o) => o.value), ['standard', 'high']);
+  assert.equal(sel.value, 'high');
+  draw({ phase: 'recording', message: '', elapsed: 1000, native: true });
+  assert.ok(/screen off/.test(root.textContent));
+  draw({ phase: 'review', message: '', url: '', native: true, name: 'a.ogg', canAttach: true, bitrate: 128000, duration: 60000, size: 960000, kbps: 128, peaks: [0.2, 0.4] });
+  assert.ok(root.querySelector('[data-v="attach"]') && root.querySelector('[data-v="discard"]') && !root.querySelector('[data-v="savefile"]'));
+  assert.ok(/ready to play/.test(root.textContent) && /actual 128 kbps/.test(root.textContent));
+  draw({ phase: 'review', message: '', url: '/_sol/v1/blobs/sha256:' + 'b'.repeat(64), native: true, name: 'a.ogg', canAttach: true, bitrate: 128000, duration: 60000, size: 960000, kbps: 128, peaks: [0.2, 0.4] });
+  assert.ok(root.querySelector('.player') && root.querySelector('[data-v="savefile"]'));
+  draw({ phase: 'idle', message: '' });
+  root.remove();
 });
 
 test('memos sheet: record button at rest, stop and clock while recording, name and Save after', async () => {
