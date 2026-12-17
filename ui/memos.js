@@ -446,7 +446,7 @@ export function mountSheet(root, deps = {}) {
   function teardown() { wave?.stop(); wave = null; player?.destroy(); player = null; }
 
   return function draw(v) {
-    const k = [v.phase, v.message, v.url, v.native, v.wake, v.diag?.name, v.diag?.step].join('\u0001');
+    const k = [v.phase, v.message, v.url, v.native, v.notifications, v.wake, v.diag?.name, v.diag?.step].join('\u0001');
     const clockEl = root.querySelector('[data-clock]');
     if (k === key) { if (clockEl) clockEl.textContent = liveClock(v.elapsed); return; }
     const had = root.contains(doc.activeElement) ? doc.activeElement.dataset.v || (doc.activeElement.matches?.('[data-vtitle]') ? 'title' : '') : '';

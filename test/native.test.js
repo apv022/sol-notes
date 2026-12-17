@@ -24,7 +24,7 @@ function fakeShell(opt = {}) {
     win, log,
     advance(ms) { clockMs += ms; },
     /** Ends the take as the notification's Stop (or Android) would, with no page listening needed. */
-    finish(extra = {}) { if (!take) return; take = { ...take, phase: 'finished', duration: clockMs, bytes: Math.round((clockMs * take.bitrate) / 8000), ...extra }; fire('sol-recorder', json()); },
+    finish(extra = {}) { if (!take) return; take = { ...take, phase: 'finished', duration: clockMs, bytes: Math.round((clockMs * take.bitrate) / 8000), ...extra }; if (!opt.suspended) fire('sol-recorder', json()); },
     get take() { return take; },
     bridge: {
       recAvailable: () => opt.available !== false,
@@ -232,7 +232,7 @@ test('native: a take cut off by a force-stop comes back for review with the reas
   const { rec } = recorder(sh);
   assert.ok(rec.resume());
   const v = rec.view();
-  assert.equal(v.phase, 'error');
+  assert.equal(v.phase, 'review');
   assert.ok(v.message.startsWith(CUT['force-stop']));
   assert.deepEqual(v.gaps, [[60000, 64000]]);
   assert.ok(v.native && v.canAttach, 'can still be saved');
@@ -247,6 +247,7 @@ test('native: an empty take says so and is cleaned up', async () => {
   sh.finish({ bytes: 0, error: 'Nothing was recorded.' });
   await tick();
   assert.equal(rec.view().phase, 'error');
+  assert.ok(rec.view().target.standalone);
   assert.ok(sh.log.discards.length === 1 && sh.take === null);
 });
 
@@ -362,4 +363,92 @@ test('browser: keep-screen-awake is held only during capture and released on Sto
   await tick();
   assert.equal(asked, 0);
   n.rec.discard();
+});
+
+test('native: foreground recovers a missed notification Stop once at both bitrates', async () => {
+  for (const [bps, ms, bytes] of [[128000, 1200000, 19200000], [256000, 3600000, 115200000]]) {
+    const opt = {}, sh = fakeShell(opt);
+    const { rec } = recorder(sh, { quality: () => bps });
+    await rec.record({ standalone: true, path: 'voice-notes' });
+    rec.leave();
+    sh.advance(ms);
+    opt.suspended = true;
+    sh.finish();
+    assert.equal(rec.view().phase, 'recording');
+    assert.ok(rec.resume());
+    assert.equal(rec.resume(), false);
+    await until(() => rec.view().url);
+    assert.equal(rec.view().duration, ms);
+    assert.equal(rec.view().size, bytes);
+    assert.equal(rec.view().kbps, bps / 1000);
+    assert.equal(await rec.save(), 'saved');
+    assert.equal(sh.log.uploads.length, 1);
+    assert.equal(sh.log.accepts.length, 1);
+  }
+});
+
+test('native: denial stays on Voice Notes and retry explains how to stop without notifications', async () => {
+  const opt = { deny: true }, sh = fakeShell(opt);
+  sh.bridge.recNotifications = () => false;
+  const { rec } = recorder(sh);
+  const t = { standalone: true, path: 'voice-notes' };
+  assert.equal(await rec.record(t), false);
+  assert.ok(rec.view().target.standalone);
+  assert.equal(rec.view().message, START_ERR.denied);
+  opt.deny = false;
+  assert.ok(await rec.record(t));
+  assert.ok(recordingNote(rec.view()).includes('Return to Notes'));
+  sh.bridge.recNotifications = () => true;
+  rec.resume();
+  assert.ok(recordingNote(rec.view()).includes('from the notification'));
+  rec.discard();
+});
+
+test('native: a normal Stop still reports microphone gaps', async () => {
+  const sh = fakeShell();
+  const { rec } = recorder(sh, { nativeText: st => 'quiet for ' + (st.gaps[0][1] - st.gaps[0][0]) });
+  await rec.record({ standalone: true, path: 'voice-notes' });
+  sh.advance(9000);
+  sh.finish({ gaps: [[2000, 6000]] });
+  await until(() => rec.view().url);
+  assert.equal(rec.view().message, 'quiet for 4000');
+  assert.equal(await rec.save(), 'saved');
+});
+
+test('native: retry reuses a good upload but replaces a missing blob before accepting', async () => {
+  const sh = fakeShell();
+  let count = 0;
+  const { rec } = recorder(sh, { call: async () => {
+    if (++count === 1) throw new Error('offline');
+    if (count === 2) throw Object.assign(new Error('no such blob'), { code: 'not_found' });
+  } });
+  await rec.record({ standalone: true, path: 'voice-notes' });
+  sh.advance(6000);
+  sh.finish();
+  assert.equal(await rec.save(), 'failed');
+  assert.ok(rec.view().url);
+  assert.equal(await rec.save(), 'failed');
+  assert.equal(rec.view().url, '');
+  assert.equal(sh.log.uploads.length, 1);
+  assert.equal(sh.log.accepts.length, 0);
+  assert.equal(await rec.save(), 'saved');
+  assert.equal(sh.log.uploads.length, 2);
+  assert.equal(sh.log.accepts.length, 1);
+});
+
+test('native: an acknowledged Stop that leaves the microphone live allows retry', async () => {
+  const sh = fakeShell();
+  const stop = sh.bridge.recStop;
+  sh.bridge.recStop = () => true;
+  const { rec } = recorder(sh);
+  await rec.record({ standalone: true, path: 'voice-notes' });
+  sh.advance(3000);
+  rec.stop();
+  assert.equal(rec.view().phase, 'stopping');
+  await until(() => rec.view().phase === 'recording');
+  sh.bridge.recStop = stop;
+  rec.stop();
+  await until(() => rec.view().url);
+  assert.equal(sh.log.starts.length, 1);
+  assert.equal(await rec.save(), 'saved');
 });

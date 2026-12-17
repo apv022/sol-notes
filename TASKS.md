@@ -32,6 +32,24 @@ tests with a fake shell, 3 skip/decode/sheet tests, the rest unchanged). Chromiu
 measured 129 kbps at 128k and 256 kbps at 256k (10 s synthetic tone and noise). Synthetic Ogg
 scans in Sol's Android tests: 20 min 19.4 MB / 38.6 MB, 60 min 58.1 MB / 115.8 MB at 128 / 256.
 
+App-side recovery follow-up on ba151cb. Notes checks the live service again on return,
+opens a pending standalone take on a fresh launch without a note route, and lets the user retry
+Stop if the shell still reports capture after five seconds. Permission errors stay on the
+recording sheet. With notifications disabled it directs the user back to Notes. Review names
+gaps even on normal Stop and offers Save for recovered audio. A missing blob can be uploaded
+again from the retained take. Returning to Voice Notes refreshes files, and reopening a large
+file passes its byte size to the player's decode limit.
+
+- make check (22 Go tests) and 91 Chromium checks. Synthetic bridge tests include 20 and 60
+  minute state fixtures, not real elapsed capture. Chromium 156 via notes-dev and memsol at
+  320/360 px with simulated Android state, denied then allowed microphone, missed Stop and
+  force-stop recovery, paused +15 s and playing −15 s, Save, reload and replay. Two synthetic
+  40 s Ogg files matched byte for byte (645565 and 1287886 bytes, 129 and 258 kbps including
+  container overhead). Browser MediaRecorder with fake input also saved and replayed WebM at
+  both settings. A local file added while away appeared on return. No physical notification,
+  lock, service recovery or paired sync was exercised. Sol must pin the tested app revision
+  and verify the notification and recovery on Android.
+
 - [ ] On a Pixel with the new APK: Record, lock for 20 min, Stop from the notification with
   Notes in the background, reopen, play beginning/middle/end, ±15 s while paused and playing and
   near both ends, seek, Save, check it syncs to the laptop. Repeat for 60 min at High; note file

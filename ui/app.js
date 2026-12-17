@@ -727,7 +727,13 @@ const voice = createRecorder({
   wakeLock: !native && navigator.wakeLock ? () => navigator.wakeLock.request('screen') : undefined,
 });
 native?.visible(!document.hidden);
-document.addEventListener('visibilitychange', () => native?.visible(!document.hidden));
+document.addEventListener('visibilitychange', () => {
+  native?.visible(!document.hidden);
+  if (!document.hidden) {
+    voice.resume();
+    if (vstate.on) listClips();
+  }
+});
 // The same recorder owns the microphone in both views. An unfinished memo
 // stays with its original destination when navigating between them.
 // ---------- the Voice Notes tab (ui/memos.js): list, player, record sheet ----------
@@ -788,15 +794,15 @@ function placePlayer(keep) {
     }
     return;
   }
-  let pl = keep && keep.name === it.name && keep.wide === wide ? keep : null;
+  let pl = keep && keep.fileKey === lenKey(it) && keep.wide === wide ? keep : null;
   if (!pl) {
     vstate.player?.destroy();
     pl = createPlayer(document, {
-      src: clipURL(it.name), title: clipTitle(it.name), when: it.mtime, heading: wide,
+      src: clipURL(it.name), size: it.size, duration: lengthOf(it), title: clipTitle(it.name), when: it.mtime, heading: wide,
       onDuration: (sec) => keepLength(it, sec),
       actions: { rename: () => renameClip(it.name), del: () => deleteClip(it.name), save: it.name },
     });
-    pl.name = it.name; pl.wide = wide;
+    pl.fileKey = lenKey(it); pl.wide = wide;
     vstate.player = pl;
   }
   if (wide) { if (pl.el.parentNode !== $('voicepane')) $('voicepane').replaceChildren(pl.el); } else $('clips').querySelector('.memo.open .memo-slot')?.append(pl.el);
@@ -905,7 +911,8 @@ $('audiofile').addEventListener('change', (e) => {
   if (!voice.take(f, { path: state.cur.path })) attach([f]);
 });
 window.addEventListener('beforeunload', () => voice.leave());
-voice.resume(); // a take still recording, or one that ended while Notes was closed
+// Open the controls for a standalone take as soon as Notes returns.
+if (voice.resume() && voice.view().target?.standalone && !route()) selectVoice(true);
 
 $('file').addEventListener('change', (e) => { attach([...e.target.files]); e.target.value = ''; });
 $ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); attach(fs); } });
@@ -1024,7 +1031,7 @@ if (cached) { state.all = cached.notes; state.folders = cached.folders; state.ta
 refresh(true).then(() => {
   const p = route();
   if (p) open(p);
-  else if (!phoneQ.matches && state.all.length) { history.replaceState(null, '', '#/n/' + enc(state.all[0].path)); open(state.all[0].path); } // desktop: the editor is never empty
+  else if (!vstate.on && !phoneQ.matches && state.all.length) { history.replaceState(null, '', '#/n/' + enc(state.all[0].path)); open(state.all[0].path); } // desktop: the editor is never empty
 });
 // Rotating or resizing to desktop with nothing open: show the latest note.
 phoneQ.addEventListener('change', () => { if (!phoneQ.matches && !state.cur && state.all.length) location.hash = '#/n/' + enc(state.all[0].path); });
