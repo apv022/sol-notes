@@ -184,3 +184,7 @@ for review before any code:
 Voice Notes uses the existing microphone diagnostics and saves individual files in voice-notes/ with their actual audio extension. Blank titles use the local recording time. Rename keeps the extension. No Markdown or cloud service is required. make check passed, including TestStandaloneRecording, and 58 isolated browser tests passed with synthetic audio. Physical mic capture, paired playback after relaunch and optional local transcription remain open. No cloud fallback.
 
 Sol v0.3.0 db3a095 includes 1fa64ca. Local browser suite passed. Bundled updates dispatch from main to Sol. Workflow lint passed. Hosted dispatch awaits SOL_DISPATCH_TOKEN. No separate app tag.
+
+## Signed Latest bundle checks
+
+Owner pushes to main that touch imported Go sources, module metadata, app.json or ui/ must pass make check before notifying Sol. Manual runs only test the app. Local make check and actionlint passed. Add SOL_DISPATCH_TOKEN to this repo’s Actions secrets for live bundle-changed dispatch (apv022 identity, Contents write on apv022/sol only). Verify the next product push updates Sol’s pin.
