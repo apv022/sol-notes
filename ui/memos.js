@@ -239,7 +239,7 @@ export function createPlayer(doc, opts) {
   const root = el(doc, 'div', 'player');
   const audio = new Audio();
   audio.preload = 'metadata';
-  let duration = Number.isFinite(opts.duration) && opts.duration > 0 ? opts.duration : NaN, raw = null, destroyed = false, dragging = false, raf = 0;
+  let duration = Number.isFinite(opts.duration) && opts.duration > 0 ? opts.duration : NaN, raw = null, destroyed = false, dragPointer = null, raf = 0;
 
   if (opts.heading) {
     const head = el(doc, 'div', 'player-head');
@@ -332,11 +332,14 @@ export function createPlayer(doc, opts) {
 
   const fromX = (x) => { const r = wave.getBoundingClientRect(); return known() && r.width ? Math.max(0, Math.min(1, (x - r.left) / r.width)) * duration : 0; };
   wave.addEventListener('pointerdown', (e) => {
-    if (!known()) return;
-    dragging = true; wave.setPointerCapture?.(e.pointerId); seek(fromX(e.clientX)); e.preventDefault();
+    if (!known() || dragPointer !== null || e.button !== 0) return;
+    wave.setPointerCapture?.(e.pointerId);
+    dragPointer = e.pointerId;
+    seek(fromX(e.clientX)); e.preventDefault();
   });
-  wave.addEventListener('pointermove', (e) => { if (dragging) seek(fromX(e.clientX)); });
-  const end = () => { dragging = false; };
+  wave.addEventListener('pointermove', (e) => { if (dragPointer === e.pointerId) seek(fromX(e.clientX)); });
+  const end = (e) => { if (dragPointer === e.pointerId) dragPointer = null; };
+  wave.addEventListener('lostpointercapture', end);
   wave.addEventListener('pointerup', end); wave.addEventListener('pointercancel', end);
   wave.addEventListener('keydown', (e) => {
     const step = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -SKIP, PageUp: SKIP }[e.key];

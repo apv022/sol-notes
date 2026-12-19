@@ -123,9 +123,17 @@ test('memos player: tapping the waveform seeks there; rename and delete call bac
   let captured;
   wave.setPointerCapture = id => { captured = id; };
   wave.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width / 4, clientY: r.top + 5, bubbles: true, pointerId: 1 }));
-  wave.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+  wave.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.right, pointerId: 2 }));
+  wave.dispatchEvent(new PointerEvent('pointermove', { clientX: r.right, pointerId: 2 }));
+  wave.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2 }));
+  assert.ok(Math.abs(p.audio.currentTime - 25) < 1.5, 'ignore another finger');
+  wave.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left, pointerId: 1 }));
+  assert.equal(p.audio.currentTime, 0);
+  wave.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 1 }));
+  wave.dispatchEvent(new PointerEvent('pointermove', { clientX: r.right, pointerId: 1 }));
+  assert.equal(p.audio.currentTime, 0);
   assert.equal(captured, 1);
-  assert.ok(Math.abs(p.audio.currentTime - 25) < 1.5, 'quarter of the way: ' + p.audio.currentTime);
+
   p.el.querySelector('[data-p="rename"]').click();
   p.el.querySelector('[data-p="delete"]').click();
   assert.equal(renamed, 1); assert.equal(deleted, 1);

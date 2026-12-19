@@ -164,6 +164,8 @@ export function createRecorder(deps) {
   let notifications = true;
   let natId = ''; // the native take being recorded
   let natOff = null;
+  // Until recStart settles, its reply belongs to recordNative even after Cancel.
+  let startingNative = false;
   let wake = null; // screen wake lock sentinel (browser capture only)
   let bps = 0; // the target this take was asked for
 
@@ -203,7 +205,7 @@ export function createRecorder(deps) {
   /** Starts recording into target's note. Call only from the Record button's click. */
   async function record(t) {
     if (phase === 'asking' || phase === 'recording' || phase === 'stopping' || phase === 'saving' || clip) return false;
-    if (nat) return recordNative(t);
+    if (nat) return startingNative ? false : recordNative(t);
     target = t; diag = null;
     const why = unsupported(d);
     if (why) return failStart(MSG[why]);
@@ -251,6 +253,7 @@ export function createRecorder(deps) {
     const my = ++seq;
     target = t; elapsed = 0; diag = null; bps = d.quality?.() || 128000;
     listen();
+    startingNative = true;
     set('asking');
     let st;
     try { st = await nat.start(bps, JSON.stringify({ path: t?.path || '', standalone: !!t?.standalone })); } catch (e) {
@@ -258,7 +261,7 @@ export function createRecorder(deps) {
       const code = e?.code || 'start';
       diag = { name: code, step: 'android-start' };
       return failStart(d.startText?.(code) || MSG.recorder);
-    }
+    } finally { startingNative = false; }
     if (my !== seq) { nat.discard(st.id); return false; } // cancelled while Android was asking
     live(st);
     return true;
@@ -274,7 +277,7 @@ export function createRecorder(deps) {
   function natEvent(st) {
     if (!natId || st.id !== natId) {
       // A take started or finished elsewhere (the notification, another Notes page): show it.
-      if (!natId && !clip && (phase === 'idle' || phase === 'error') && (st.phase === 'recording' || st.phase === 'finished')) resumeFrom(st);
+      if (!startingNative && !natId && !clip && (phase === 'idle' || phase === 'error') && (st.phase === 'recording' || st.phase === 'finished')) resumeFrom(st);
       return;
     }
     if (st.phase === 'finished') natDone(st);
@@ -326,7 +329,7 @@ export function createRecorder(deps) {
    * one that finished or was cut off while Notes was closed. True when there was one.
    */
   function resume() {
-    if (!nat || clip) return false;
+    if (!nat || clip || startingNative) return false;
     // A suspended WebView can miss Stop or an interruption while still showing a live take.
     if (natId) {
       const st = nat.state();

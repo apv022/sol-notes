@@ -5,6 +5,20 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Cancel during microphone permission and waveform seeking
+
+The synthetic shell reproduced a stale Recording screen after Cancel followed
+by a late permission grant. The pending start now handles its own reply and
+discards that take before another start. A second pointer could also jump or
+end a waveform seek. Only the initiating pointer now controls it until release,
+cancellation or lost capture. Existing ±15 second controls and the standalone
+tab are already implemented. Local transcription is a separate feature.
+
+Pin this app revision with the existing recorder interface. No SDK change.
+On Android, cancel while permission is pending, allow, verify capture stops,
+retry, stop and scrub with a second finger. Check denial and lock-screen
+recovery separately. Physical capture and paired playback remain unverified.
+
 ## Voice Notes: Android background recording, skip and quality: phone check pending
 
 Done in code (Dec 17), no physical phone run yet. In the Sol Android app, Record hands capture to
@@ -195,8 +209,8 @@ large in the main pane. In-note memos (Aa > Record) are unchanged.
 
 ## v0.3.0 sweep · dedicated Voice Notes tab
 
-- [ ] Add a **Voice Notes** tab next to **Notes**. Put a one-tap Record action on the tab; no note to open and no Aa menu. Keep inline audio attachments as a separate workflow.
-- [ ] Store recordings as user-owned files in the synced Notes folder under `voice-notes/`. Each recording is a standalone entry with playback and optional naming (creation date and time when blank; rename later). Target MP3 output; if the recorder produces another codec, encode locally or keep the actual format and matching extension. Never make the user create a Markdown note to save a recording.
+- [x] Add a **Voice Notes** tab next to **Notes**. Put a one-tap Record action on the tab; no note to open and no Aa menu. Keep inline audio attachments as a separate workflow.
+- [x] Store recordings as user-owned files in the synced Notes folder under `voice-notes/`. Each recording is a standalone entry with playback and optional naming (creation date and time when blank; rename later). Target MP3 output; if the recorder produces another codec, encode locally or keep the actual format and matching extension. Never make the user create a Markdown note to save a recording.
 - [ ] Offer optional on-device Whisper-style transcription for saved recordings, building on the local transcription task below. No audio goes to a cloud speech API. Unavailable, failed, or canceled transcription must not block recording, saving, or playback.
 - [ ] Verify one-tap record, playback after relaunch, and sync/playback on a paired device, including a physical Android device. Keep the existing Android microphone issue open until verified there.
 

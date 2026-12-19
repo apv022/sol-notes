@@ -452,3 +452,15 @@ test('native: an acknowledged Stop that leaves the microphone live allows retry'
   assert.equal(sh.log.starts.length, 1);
   assert.equal(await rec.save(), 'saved');
 });
+
+test('native: discarding during the permission prompt cannot revive the cancelled take', async () => {
+  const shell = fakeShell();
+  const { rec } = recorder(shell);
+  const pending = rec.record({ standalone: true, path: 'voice-notes' });
+  rec.discard();
+  assert.equal(await pending, false);
+  assert.equal(shell.take, null);
+  assert.equal(rec.view().phase, 'idle');
+  assert.ok(await rec.record({ standalone: true, path: 'voice-notes' }));
+  rec.discard();
+});
