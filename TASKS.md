@@ -5,6 +5,15 @@ keep this list current in the same commit as the work, and delete a task when it
 Report on finishing: final SHA, checks run with counts, remaining risks, manual phone steps,
 and anything Sol (Codex) must pin or provide.
 
+## Phone layout verification
+
+Hold publication until APV confirms Sol 0.3.37 on the Pixel. The compact
+phone header and idle recorder recovered 112 CSS pixels for the clip list
+in light and dark Chromium at 320, 412 and 456 px with synthetic insets.
+On the phone, check status and gesture clearance, open a note, switch to
+Voice Notes, change quality, record, stop, play and discard a test take.
+No API or storage change. Include this revision in the next Notes pin.
+
 ## Cancel during microphone permission and waveform seeking
 
 The synthetic shell reproduced a stale Recording screen after Cancel followed
