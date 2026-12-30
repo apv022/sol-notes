@@ -4,6 +4,17 @@ Markdown notes that are plain `.md` files in `<SOL_FILES>/Notes/`. Files syncs t
 devices and merges or conflicts concurrent edits; Notes never syncs anything itself. Spec context:
 [design/apps/FILES.md](https://github.com/apv022/sol/blob/main/design/apps/FILES.md). Manifest: [app.json](app.json).
 
+Write a checklist in **Notes** and link a second note with `[[Places]]`. The desktop preview shows the link and the list together. On a phone, switch between Edit and Preview.
+
+<p align="center">
+<a href="docs/tour/sol-notes-dark.webp"><img src="docs/tour/sol-notes-dark.webp" alt="Lisbon plan in Markdown beside its preview" width="75%"></a>
+<a href="docs/tour/sol-phone-notes-dark.webp"><img src="docs/tour/sol-phone-notes-dark.webp" alt="Editing the trip checklist on a narrow screen" width="21%"></a>
+</p>
+
+*Bundled with [Sol 0.3.42](https://github.com/apv022/sol/releases/tag/v0.3.42). Desktop and phone-width browser views use synthetic data and a local build with loopback app connections.*
+
+## Module integration
+
 - Entry point: `notes.New(api, notes.Config{...})`, then `Run(ctx)` or `Start(ctx)` + `Handler()`.
   `SOL_FILES` is the synced folder, `SOL_APP_DATA` holds only the pin list.
 - The index (titles, tags, links, full-text with prefix match) lives in memory and is rebuilt from
